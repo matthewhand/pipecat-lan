@@ -8,7 +8,7 @@
 
 The 2026-10-25 user instruction supersedes earlier source-only/billing holds: paid inference through the unchanged local LiteLLM gateway is approved, using generic model group `tiny`. A bounded synthetic Qwen3 → Faster-Whisper → LiteLLM → Qwen3 spoken-WAV round-trip **passed**; evidence and timings are in [P1-VOICE-ROUNDTRIP-2026-10-25.md](P1-VOICE-ROUNDTRIP-2026-10-25.md).
 
-P2 is **partially verified**: the isolated runner is live on loopback `127.0.0.1:8186`; `/client/` returns 200; a synthetic WebRTC client completed two voice exchanges, interruption, disconnect, and reconnect. Physical browser microphone/speaker testing remains outstanding. P3 phone access is **pending** because automatic review rejected persistent Tailscale Serve exposure; get explicit user approval before retrying. No shared service was changed.
+P2 is **partially verified**: the isolated runner is live on loopback `127.0.0.1:8186`; `/client/` returns 200; a synthetic WebRTC client completed two voice exchanges, interruption, disconnect, and reconnect. Physical browser microphone/speaker testing remains outstanding. P3 phone access is **pending**: the user approved Tailscale Serve, but the command timed out and created no route; tailscaled reports no upstream DNS resolvers. Restore host DNS before retrying. No shared service was changed.
 
 ## Status dashboard (live verified 2026-10-25)
 

@@ -29,7 +29,7 @@ The prebuilt browser page and signaling endpoint are available. Physical browser
 ## Security and access
 
 - No LAN or public listener was opened; LiteLLM, Faster-Whisper, and Qwen3 services were not changed.
-- Tailscale Serve was considered for HTTPS mobile access, but automatic review rejected adding a persistent service for all tailnet devices. Do not retry until explicitly approved.
+- The user approved Tailscale Serve for the unauthenticated prototype. The attempt to proxy `127.0.0.1:8186` timed out; `tailscale serve status` still reports no configuration. `tailscaled` logs report no upstream DNS resolvers. No route was created and Pipecat remains loopback-only. Restore host DNS and retry Serve before phone testing.
 - `.env` is Git-ignored and mode 0600.
 
 ## Reproduction / shutdown
