@@ -38,6 +38,9 @@
 - [ ] Measure WER/latency on rights-clear English/Australian speech, compare to Faster-Whisper.
 - [ ] Add as a selectable endpoint, not automatic cloud failover.
 
+## P3b — Multi-speaker diarization (deferred)
+- [ ] Deferred diarization: reuse preserved ROCm Voice-Agent, test two+ speakers and overlapping turns AFTER a single-speaker reference architecture works; distinguish speaker diarization vs multi-channel capture.
+
 ## P4 — Unreal demos
 - [ ] Official Pipecat Unreal demo: Unreal 5.8, C++ client, WebSocket local bot, functional world control.
 - [ ] Unreal Room: Windows ray tracing host, three audio channels, character hearing and scheduler,
