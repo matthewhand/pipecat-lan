@@ -1,0 +1,21 @@
+[Unit]
+Description=Pipecat LAN voice prototype (unauthenticated)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/matthewh/dev/pipecat-lan-private
+EnvironmentFile=/home/matthewh/dev/pipecat-lan-private/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/matthewh/dev/pipecat-lan-private/.venv/bin/python /home/matthewh/dev/pipecat-lan-private/bot.py -t webrtc --host 10.0.0.30 --port 8186
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=25
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,41 @@
+services:
+  pipecat:
+    image: pipecat-lan:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pipecat-lan
+    env_file:
+      - .env
+    user: "${PIPECAT_UID:-1000}:${PIPECAT_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - -t
+      - webrtc
+      - --host
+      - "${PIPECAT_HOST:-127.0.0.1}"
+      - --port
+      - "8186"
+    ports:
+      - "${PIPECAT_PUBLISH_IP:-127.0.0.1}:8186:8186/tcp"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8186/status', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s

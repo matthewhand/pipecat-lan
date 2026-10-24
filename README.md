@@ -1,9 +1,6 @@
 # Pipecat LAN voice prototype (isolated staging)
 
-Status: source-only candidate; not a production service. Inference uses the
-locally hosted LiteLLM gateway, which **may forward to cloud providers**.
-No ACPX, paid inference calls, or existing service restarts during preparation.
-Tested against Pipecat v1.14.0 source API. Runner uses SmallWebRTC prebuilt browser UI.
+Status: running LAN prototype; unauthenticated and intended only for the trusted LAN. Inference uses the local LiteLLM gateway, which can forward to cloud providers. The owner approved model group tiny. Pipecat 1.14.0 uses the SmallWebRTC prebuilt browser UI and Docker Compose, with an Ubuntu-Max override.
 
 ## Data path
 
@@ -21,7 +18,7 @@ python3 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
 cp .env.example .env
 chmod 600 .env
 # LITELLM_MODEL=tiny by default; choose any approved generic LiteLLM group via .env.
-# Do NOT invent/copy a production credential; separate approval is required before P1 inference.
+# Paid inference through tiny is owner-approved; the dynamic model group can route to cloud providers.
 .venv/bin/python p0_preflight.py  # GET-only route inventory; warns on unverified billing
 .venv/bin/python doctor.py  # GET only, no inference
 .venv/bin/pytest -q
@@ -50,20 +47,31 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 - Offline regression: `.venv/bin/python -m pytest -q tests`; read-only metadata:
   `.venv/bin/python p0_preflight.py`. Neither requests inference.
 
+## Docker Compose on Ubuntu-Max
+
+Run from the project directory:
+
+```sh
+docker compose -f compose.yaml -f compose.ubuntu-max.yaml up -d --build
+docker compose -f compose.yaml -f compose.ubuntu-max.yaml ps
+docker compose -f compose.yaml -f compose.ubuntu-max.yaml logs -f pipecat
+```
+
+The Ubuntu-Max override uses host networking, so there is no Docker `ports:` mapping; Pipecat binds directly to `10.0.0.30:8186`. Host mode preserves loopback model-service access and LAN-routable WebRTC ICE. The generic base Compose file maps only the UI/API TCP port to loopback.
+
 ## Live status (2026-10-25)
 
-A bounded synthetic audio round-trip succeeds through Qwen3 VoiceDesign, Faster-Whisper, LiteLLM `tiny`, and back to playable mono PCM16 WAV. A live SmallWebRTC client also completed two consecutive synthetic voice turns, interruption, disconnect, and reconnect. Timings and results: [P1/P2 live verification](P1-VOICE-ROUNDTRIP-2026-10-25.md).
+The bounded synthetic audio round-trip and earlier two-turn SmallWebRTC test passed. The Compose runner is reachable from Ubuntu-GTX and Ubuntu-Max. Its latest synthetic retest returned audio but detected only one speech bout, so two-turn acceptance after migration remains open. See [current status](TODO-CURRENT-STATUS.md), [operations and log review](OPS-2026-10-25.md), and [P1/P2 live verification](P1-VOICE-ROUNDTRIP-2026-10-25.md).
 
-The Pipecat SmallWebRTC prototype is running on `10.0.0.30:8186`; its built-in `/client/` returns 200 from Ubuntu-Max. Synthetic WebRTC audio completed two turns. A Windows-side TCP check failed, so LAN reachability still needs a firewall/network check. This HTTP endpoint is unauthenticated; mobile browser microphones still need HTTPS. The ignored `.env` uses `local-no-auth` only because the local gateway accepts anonymous chat requests; do not expose the prototype outside loopback without an approved HTTPS/authenticated access path.
+The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve has no active configuration; enabling it requires owner sign-in. Phone browser microphone access still needs HTTPS or a browser secure context.
 
 ## Known limits
 
 - The selected LiteLLM model is a **configurable generic group** (`tiny` by default).
   It is not pinned to Bonsai or any provider; `tiny` currently includes cloud backends
   and `tiny-fallback`. Provider cost/free-tier eligibility is **not verified**.
-- LiteLLM inbound chat authentication remains unverified; actual inference needs
-  separate approval. See the dated P0 audit and its policy clarification.
-- TTS VoiceDesign input/output format is source-verified but not confirmed by live synthesis.
+- LiteLLM inbound chat authentication is not configured; the local gateway accepts the prototype no-auth request. Paid inference through tiny was approved by the owner and verified in synthetic sessions. The tiny group may select cloud backends, so recognized speech is sent to the selected provider.
+- Qwen3 VoiceDesign input/output format was confirmed by live WAV synthesis.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
 - Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
 - No ElevenLabs configured; LiteLLM may use configured cloud fallbacks (not automatically zero-cost).
@@ -71,4 +79,4 @@ The Pipecat SmallWebRTC prototype is running on `10.0.0.30:8186`; its built-in `
 - Owner stopped former 7860 (LeapTalk) and 7861 (ROCm Voice Agent) services; neither has been repurposed.
 - Primary audio.cpp-hub :18080 now hosts Nemotron 3.5 ASR Q8, instance name nemotron-asr.
 - Pipecat still targets the standalone Faster-Whisper :9002 for STT until the multipart hub patch or a native adapter is deployed.
-- Qwen3 VoiceDesign :18081 remains the prototype TTS endpoint; actual Qwen3 WAV inference format is not yet verified.
+- Qwen3 VoiceDesign :18081 remains the TTS endpoint and returned playable WAV in synthetic voice tests.

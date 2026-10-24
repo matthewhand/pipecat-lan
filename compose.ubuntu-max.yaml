@@ -1,0 +1,28 @@
+services:
+  pipecat:
+    # Ubuntu-Max runs local model services on host loopback. Host networking
+    # also preserves LAN-routable ICE candidates for WebRTC.
+    network_mode: host
+    ports: !reset []
+    user: "1000:1000"
+    command:
+      - -t
+      - webrtc
+      - --host
+      - 10.0.0.30
+      - --port
+      - "8186"
+    environment:
+      LITELLM_BASE_URL: http://127.0.0.1:8000/v1
+      STT_BASE_URL: http://127.0.0.1:9002/v1
+      TTS_HUB_BASE_URL: http://127.0.0.1:18081/v1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://10.0.0.30:8186/status', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
