@@ -28,8 +28,9 @@ The prebuilt browser page and signaling endpoint are available. Physical browser
 
 ## Security and access
 
-- No LAN or public listener was opened; LiteLLM, Faster-Whisper, and Qwen3 services were not changed.
-- The user approved Tailscale Serve for the unauthenticated prototype. The attempt to proxy `127.0.0.1:8186` timed out; `tailscale serve status` still reports no configuration. `tailscaled` logs report no upstream DNS resolvers. No route was created and Pipecat remains loopback-only. Restore host DNS and retry Serve before phone testing.
+- LiteLLM, Faster-Whisper, and Qwen3 services were not changed. The user requested LAN access, so the runner now binds specifically to `10.0.0.30:8186` and the client page returns HTTP 200 there on Ubuntu-Max. It no longer binds loopback or Tailscale interfaces.
+- A Windows-side TCP probe to `10.0.0.30:8186` failed. Host firewall rules could not be inspected or changed because root privileges are required and unavailable in this session. No firewall rule was changed.
+- The user approved Tailscale Serve, but the tailnet reports Serve is not enabled and its admin-enable step has not been completed. No Serve route exists. Browser microphone access still requires HTTPS or localhost.
 - `.env` is Git-ignored and mode 0600.
 
 ## Reproduction / shutdown
@@ -37,7 +38,7 @@ The prebuilt browser page and signaling endpoint are available. Physical browser
 From `/home/matthewh/dev/pipecat-lan-private`:
 
 ```sh
-.venv/bin/python bot.py -t webrtc --host 127.0.0.1 --port 8186
+.venv/bin/python bot.py -t webrtc --host 10.0.0.30 --port 8186
 ```
 
 Stop only the Pipecat runner with `kill 3619748` (or Ctrl-C when run in the foreground). Remove `.env` only if deliberately resetting the local prototype configuration. No rollback of shared model services is needed.

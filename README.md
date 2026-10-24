@@ -54,7 +54,7 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 A bounded synthetic audio round-trip succeeds through Qwen3 VoiceDesign, Faster-Whisper, LiteLLM `tiny`, and back to playable mono PCM16 WAV. A live SmallWebRTC client also completed two consecutive synthetic voice turns, interruption, disconnect, and reconnect. Timings and results: [P1/P2 live verification](P1-VOICE-ROUNDTRIP-2026-10-25.md).
 
-The Pipecat SmallWebRTC prototype is running on loopback port 8186; its built-in `/client/` returns 200. Physical browser microphone use and LAN/phone access remain unverified; synthetic WebRTC audio completed two turns. Tailscale Serve requires host DNS repair before phone access can be enabled. The ignored `.env` uses `local-no-auth` only because the local gateway accepts anonymous chat requests; do not expose the prototype outside loopback without an approved HTTPS/authenticated access path.
+The Pipecat SmallWebRTC prototype is running on `10.0.0.30:8186`; its built-in `/client/` returns 200 from Ubuntu-Max. Synthetic WebRTC audio completed two turns. A Windows-side TCP check failed, so LAN reachability still needs a firewall/network check. This HTTP endpoint is unauthenticated; mobile browser microphones still need HTTPS. The ignored `.env` uses `local-no-auth` only because the local gateway accepts anonymous chat requests; do not expose the prototype outside loopback without an approved HTTPS/authenticated access path.
 
 ## Known limits
 
