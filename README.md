@@ -1,14 +1,16 @@
 # Pipecat LAN voice prototype (isolated staging)
 
-Status: source-only candidate; not a production service. No cloud dependency required.
-No ACPX, no remote model calls, no existing service restarts.
+Status: source-only candidate; not a production service. Inference uses the
+locally hosted LiteLLM gateway, which **may forward to cloud providers**.
+No ACPX, paid inference calls, or existing service restarts during preparation.
 Tested against Pipecat v1.14.0 source API. Runner uses SmallWebRTC prebuilt browser UI.
 
 ## Data path
 
 Browser <-> SmallWebRTC Pipecat
  -> local Faster-Whisper :9002 (/v1/audio/transcriptions)
- -> local LiteLLM :8000 (/v1/chat/completions, route MUST be locally allowlisted)
+ -> local LiteLLM :8000 (/v1/chat/completions, default model group `tiny`;
+    LiteLLM chooses the underlying cloud/local provider and fallback)
  -> local audio.cpp-hub Qwen3 :18081 (/v1/audio/speech; WAV adapter)
  -> Browser.
 
@@ -18,9 +20,9 @@ python3 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
 .venv/bin/pip install --no-cache-dir -r requirements.txt
 cp .env.example .env
 chmod 600 .env
-# Only bonsai-local is allowlisted. Chat auth is not verified: consult P0-AUDIT-2026-10-25.md.
+# LITELLM_MODEL=tiny by default; choose any approved generic LiteLLM group via .env.
 # Do NOT invent/copy a production credential; separate approval is required before P1 inference.
-.venv/bin/python p0_preflight.py  # GET-only with zero-cloud route assertions
+.venv/bin/python p0_preflight.py  # GET-only route inventory; warns on unverified billing
 .venv/bin/python doctor.py  # GET only, no inference
 .venv/bin/pytest -q
 
@@ -33,12 +35,15 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 ## Known limits
 
-- The selected LiteLLM route is bonsai-local, audited to 127.0.0.1:1234 with no route fallback;
-  inbound LiteLLM chat authentication is still unverified and real inference needs separate approval.
+- The selected LiteLLM model is a **configurable generic group** (`tiny` by default).
+  It is not pinned to Bonsai or any provider; `tiny` currently includes cloud backends
+  and `tiny-fallback`. Provider cost/free-tier eligibility is **not verified**.
+- LiteLLM inbound chat authentication remains unverified; actual inference needs
+  separate approval. See the dated P0 audit and its policy clarification.
 - TTS VoiceDesign input/output format is source-verified but not confirmed by live synthesis.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
 - Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
-- No ElevenLabs configured; no cloud fallback.
+- No ElevenLabs configured; LiteLLM may use configured cloud fallbacks (not automatically zero-cost).
 - Hub multipart transcription source patch is separate, not applied to running hub.
 - Owner stopped former 7860 (LeapTalk) and 7861 (ROCm Voice Agent) services; neither has been repurposed.
 - Primary audio.cpp-hub :18080 now hosts Nemotron 3.5 ASR Q8, instance name nemotron-asr.

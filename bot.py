@@ -1,4 +1,4 @@
-"""Self-hosted Pipecat voice agent, no managed transport and no cloud fallbacks."""
+"""LAN Pipecat voice agent; the local LiteLLM gateway owns provider routing."""
 from dotenv import load_dotenv
 load_dotenv(override=False)
 

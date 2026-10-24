@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from config import Settings, local_url
+from config import Settings, local_url, model_slug
 from hub_tts import MAX_WAV_BYTES, wav_to_pcm
 
 @pytest.mark.parametrize("u", [
@@ -26,10 +26,32 @@ def test_local_only_urls():
     assert local_url("http://127.0.0.1:8000/v1", "test")
     assert local_url("http://10.0.0.30:8000/v1", "test")
 
-def test_missing_model_rejected():
-    with patch.dict(os.environ, {"LITELLM_MODEL":"", "LITELLM_API_KEY":"test"}, clear=True):
-        with pytest.raises(ValueError, match="LITELLM_MODEL"):
-            Settings.from_env()
+def test_default_litellm_slug_is_tiny():
+    with patch.dict(os.environ, {
+        "LITELLM_API_KEY": "fictional-local-client",
+        "TTS_INSTRUCTIONS": "A warm voice",
+    }, clear=True):
+        cfg = Settings.from_env()
+    assert cfg.llm_model == "tiny"
+
+
+@pytest.mark.parametrize("role", ["tiny", "small", "delegation", "bonsai", "vision", "new-role-v2", "my_role.4", "test/group"])
+def test_generic_model_groups(role):
+    with patch.dict(os.environ, {
+        "LITELLM_MODEL": role,
+        "LITELLM_API_KEY": "fictional-local-client",
+        "TTS_INSTRUCTIONS": "A warm voice",
+    }, clear=True):
+        cfg = Settings.from_env()
+    assert cfg.llm_model == role
+    assert cfg.llm_url == "http://127.0.0.1:8000/v1"
+
+
+@pytest.mark.parametrize("role", ["", "   ", "tiny\nmalicious", "bad slug", "https://api.provider/v1", "@provider", "x"*129])
+def test_malformed_model_slug_rejected(role):
+    with pytest.raises(ValueError, match="LITELLM_MODEL"):
+        model_slug(role)
+
 
 def test_wav_24k_pcm():
     b = io.BytesIO()
@@ -44,27 +66,26 @@ def test_wav_reject_garbage_and_oversize():
     with pytest.raises(ValueError):
         wav_to_pcm(b"RIFF" + b"Z" * MAX_WAV_BYTES)
 
-@pytest.mark.parametrize("cloud_group", ["bonsai", "delegation", "small", "large", "gpt-4.1", "openrouter-nemotron-3.5-lightning", "whisper-local"])
-def test_cloud_or_other_llm_groups_fail_closed(cloud_group):
-    with patch.dict(os.environ, {"LITELLM_MODEL": cloud_group, "LITELLM_API_KEY": "nonsecret-placeholder"}, clear=True):
-        with pytest.raises(ValueError, match="allowlisted"):
-            Settings.from_env()
-
-def test_audited_local_model_requires_key():
-    with patch.dict(os.environ, {"LITELLM_MODEL": "bonsai-local", "LITELLM_API_KEY": ""}, clear=True):
+def test_missing_local_gateway_client_value_rejected():
+    with patch.dict(os.environ, {"LITELLM_MODEL": "tiny", "LITELLM_API_KEY": ""}, clear=True):
         with pytest.raises(ValueError, match="LITELLM_API_KEY"):
             Settings.from_env()
 
-def test_audited_local_model_configuration():
-    with patch.dict(os.environ, {"LITELLM_MODEL": "bonsai-local", "LITELLM_API_KEY": "fictional-client-key", "TTS_INSTRUCTIONS": "A warm voice"}, clear=True):
-        cfg=Settings.from_env()
-    assert cfg.llm_model == "bonsai-local"
+
+def test_tiny_routing_configuration():
+    with patch.dict(os.environ, {
+        "LITELLM_MODEL": "tiny",
+        "LITELLM_API_KEY": "fictional-client-key",
+        "TTS_INSTRUCTIONS": "A warm voice",
+    }, clear=True):
+        cfg = Settings.from_env()
+    assert cfg.llm_model == "tiny"
     assert cfg.llm_url == "http://127.0.0.1:8000/v1"
     assert cfg.stt_url == "http://127.0.0.1:9002/v1"
     assert cfg.hub_url == "http://127.0.0.1:18081/v1"
 
 
 def test_voice_design_instruction_required():
-    with patch.dict(os.environ, {"LITELLM_MODEL": "bonsai-local", "LITELLM_API_KEY": "fictional-key", "TTS_INSTRUCTIONS": ""}, clear=True):
+    with patch.dict(os.environ, {"LITELLM_MODEL": "tiny", "LITELLM_API_KEY": "fictional-key", "TTS_INSTRUCTIONS": ""}, clear=True):
         with pytest.raises(ValueError, match="TTS_INSTRUCTIONS"):
             Settings.from_env()

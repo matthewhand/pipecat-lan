@@ -1,12 +1,21 @@
 """Fail-closed LAN-only settings for the Pipecat prototype."""
 import ipaddress
 import os
+import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-# Audited at 2026-10-25: only this LiteLLM group is exclusively local.
-# Do not add an alias unless its complete fallback/callback chain is audited.
-APPROVED_LLM_MODELS = frozenset({"bonsai-local"})
+# Treat the model as a user-configurable LiteLLM routing group, not a provider.
+# Cloud backends are allowed behind the locally addressed gateway. This does
+# NOT guarantee that all future members/fallbacks are free or privacy-safe.
+MODEL_SLUG_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z")
+
+
+def model_slug(value: str) -> str:
+    model = value.strip()
+    if not MODEL_SLUG_PATTERN.fullmatch(model) or "://" in model:
+        raise ValueError("LITELLM_MODEL must be a valid nonempty LiteLLM model-group slug")
+    return model
 
 def local_url(value: str, name: str) -> str:
     parsed = urlsplit(value)
@@ -49,9 +58,7 @@ class Settings:
         llm = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
         stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:9002/v1"), "STT_BASE_URL")
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
-        model = os.getenv("LITELLM_MODEL", "").strip()
-        if model not in APPROVED_LLM_MODELS:
-            raise ValueError("LITELLM_MODEL must be explicitly allowlisted as local-only")
+        model = model_slug(os.getenv("LITELLM_MODEL", "tiny"))
         key = os.getenv("LITELLM_API_KEY", "").strip()
         if not key:
             raise ValueError("LITELLM_API_KEY must be supplied locally (never committed); authentication mode requires verification")

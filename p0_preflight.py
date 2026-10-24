@@ -1,72 +1,133 @@
 #!/usr/bin/env python3
-"""Read-only Pipecat P0 audit. GET-only; never requests model inference."""
+"""GET-only Pipecat gate: configurable LiteLLM role, STT and TTS metadata.
+
+The gateway can route to cloud inference. This script does not run inference or
+infer zero-cost eligibility from provider names or LiteLLM accounting labels.
+"""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import urllib.request
 
 import yaml
+from config import local_url, model_slug
 
 HOME = Path.home()
 GATEWAY_CONFIG = HOME / "open-litellm-private/litellm-config.local.yaml"
-CALLBACK_SOURCE = HOME / "open-litellm-private/litellm_callbacks.py"
-EXPECTED_MODEL = "bonsai-local"
-EXPECTED_BACKEND = "custom_openai/bonsai2-pq2-32k"
-EXPECTED_API_BASE = "http://127.0.0.1:1234/v1"
 
 
-def require(condition,reason):
+def require(condition: bool, reason: str):
     if not condition:
         raise RuntimeError(reason)
 
 
+class DenyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), DenyRedirect())
+
+
 def fetch_json(url: str):
-    require(url.startswith(('http://127.0.0.1:', 'http://localhost:')), 'P0 guard failed')
+    # GET-only, exactly local/private destination, no redirect to a provider.
+    parsed_base, _, _ = url.partition("/v1/")
+    if "/v1/" in url:
+        root = parsed_base + "/v1"
+    else:
+        from urllib.parse import urlsplit
+        parts = urlsplit(url)
+        root = parts.scheme + "://" + parts.netloc
+    local_url(root, "P0 metadata destination")
     req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=4) as res:
-        if res.status != 200:
-            raise RuntimeError(f"Metadata GET returned HTTP {res.status}")
+    with OPENER.open(req, timeout=4) as res:
+        require(res.status == 200, f"Metadata GET returned HTTP {res.status}")
         return json.load(res)
 
 
+def inspect_route(config, role: str):
+    """Return static group/fallback metadata, without pinning a provider."""
+    groups = {}
+    for entry in config.get("model_list", []):
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("model_name")
+        if isinstance(name, str):
+            groups.setdefault(name, []).append(entry)
+    router = config.get("router_settings", {})
+    aliases = router.get("model_group_alias") or {}
+    require(isinstance(aliases, dict), "invalid LiteLLM alias table")
+    resolved = role
+    visited = set()
+    for _ in range(16):
+        if resolved not in aliases:
+            break
+        require(resolved not in visited, "cyclic LiteLLM model alias")
+        visited.add(resolved)
+        resolved = model_slug(str(aliases[resolved]))
+    else:
+        raise RuntimeError("LiteLLM alias depth exceeded")
+    fallback_map = {}
+    for entry in router.get("fallbacks", []) or []:
+        if isinstance(entry, dict):
+            for source, targets in entry.items():
+                fallback_map[source] = list(targets) if isinstance(targets, list) else []
+    reachable = []
+    pending = [resolved]
+    while pending:
+        group = pending.pop(0)
+        if group in reachable:
+            continue
+        require(len(reachable) <= 32, "unbounded LiteLLM fallback graph")
+        reachable.append(group)
+        pending.extend(str(x) for x in fallback_map.get(group, []))
+    detail = {
+        "role": role,
+        "resolved": resolved,
+        "groups": reachable,
+        "member_counts": {g: len(groups.get(g, [])) for g in reachable},
+        "config_found": bool(groups.get(resolved, [])),
+        "fallback_exists": len(reachable) > 1,
+    }
+    # Provider pricing cannot be established from static LiteLLM config, even
+    # if the group is called "tiny" or provider names include ":free".
+    return detail
+
+
 def main():
+    gateway = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
+    role = model_slug(os.getenv("LITELLM_MODEL", "tiny"))
+    published = fetch_json(gateway + "/models")
+    require(any(x.get("id") == role for x in published.get("data", [])),
+            f"Selected LiteLLM role {role!r} is not advertised")
     config = yaml.safe_load(GATEWAY_CONFIG.read_text())
-    routes = [x for x in config["model_list"] if x.get("model_name") == EXPECTED_MODEL]
-    require(len(routes) == 1, 'exactly one bonsai-local route required')
-    p = routes[0]["litellm_params"]
-    require(p.get('model') == EXPECTED_BACKEND, 'local backend changed')
-    require(p.get('api_base') == EXPECTED_API_BASE, 'local endpoint changed')
-    require(p.get('custom_llm_provider') == 'custom_openai', 'P0 guard failed')
-    require(p.get('num_retries') == 0, 'per-model retry must be zero')
-    router = config["router_settings"]
-    require(not any((EXPECTED_MODEL in x for x in router.get('fallbacks', []) if isinstance(x, dict))), 'cloud fallback added')
-    require(EXPECTED_MODEL not in router.get('model_group_alias', {}), 'model key unexpectedly aliased')
-    require(EXPECTED_MODEL not in set(router.get('model_group_alias', {}).values()), 'unexpected alias targets local model')
-    code = CALLBACK_SOURCE.read_text()
-    require('DIRECT_LAN_ALIASES = frozenset({"bonsai-local"' in code, 'callback direct alias changed')
-    require('if isinstance(data, dict) and _is_direct_lan_alias(data.get("model")):\n            return data' in code, 'callback no longer bypasses rerouting')
-    print("LITELLM_ROUTE PASS group=bonsai-local backend=custom_openai loopback=:1234, no fallback, no retry, callbacks bypass")
-    models = fetch_json("http://127.0.0.1:8000/v1/models")["data"]
-    require(any((x.get('id') == EXPECTED_MODEL for x in models)), 'P0 guard failed')
-    backend = fetch_json("http://127.0.0.1:1234/v1/models")["data"]
-    require(any((x.get('id') == 'bonsai2-pq2-32k' for x in backend)), 'P0 guard failed')
-    print("LITELLM_AND_BACKEND_METADATA PASS HTTP 200; no inference")
+    detail = inspect_route(config, role)
+    print(f"LITELLM_ROLE PASS slug={role} local_gateway={gateway} (GET /models only)")
+    if detail["config_found"]:
+        print("LITELLM_CONFIG_ROUTE OBSERVED groups=" +
+              ",".join(f"{g}:{detail['member_counts'][g]}" for g in detail["groups"]))
+    else:
+        print("LITELLM_CONFIG_ROUTE CAUTION: role advertised at runtime but absent from static group map; check database aliases")
+    print("BILLING_HOLD: LiteLLM may send requests to cloud providers; zero-cost eligibility of all selected/fallback members is UNVERIFIED")
+
     stt = fetch_json("http://127.0.0.1:9002/openapi.json")
     props = stt["components"]["schemas"]["Body_transcriptions_v1_audio_transcriptions_post"]
     p_fields = props["properties"]
-    require('file' in p_fields and 'file' in props.get('required', []), 'P0 guard failed')
-    require('model' in p_fields and p_fields['model'].get('default') == 'whisper-1', 'P0 guard failed')
-    require('language' in p_fields, 'P0 guard failed')
-    health = fetch_json("http://127.0.0.1:9002/health")
-    print("FASTER_WHISPER_METADATA PASS /health HTTP 200, multipart fields file/model/language, default whisper-1")
-    tts = fetch_json("http://127.0.0.1:18081/v1/models")["data"]
-    require(any((x.get('id') == 'qwen3-vd' for x in tts)), 'P0 guard failed')
+    require("file" in p_fields and "file" in props.get("required", []), "STT file upload contract changed")
+    require("model" in p_fields and p_fields["model"].get("default") == "whisper-1", "STT model default changed")
+    require("language" in p_fields, "STT language contract changed")
+    fetch_json("http://127.0.0.1:9002/health")
+    print("FASTER_WHISPER_METADATA PASS multipart file/model/language, default whisper-1")
+    tts = fetch_json("http://127.0.0.1:18081/v1/models").get("data", [])
+    require(any(x.get("id") == "qwen3-vd" for x in tts), "Qwen3 TTS model unavailable")
     instances = fetch_json("http://127.0.0.1:18081/api/instances")
-    require(len(instances) == 1 and instances[0].get('status') == 'READY' and (instances[0].get('modelId') == 'qwen3_tts_voicedesign'), 'P0 guard failed')
-    print("QWEN_VOICEDESIGN_METADATA PASS model=qwen3-vd READY, speech contract separately source-verified")
-    print("AUTH_STATUS HOLD: GET /v1/models succeeds anonymously, active config has no general_settings.master_key; no credential is supplied or invented.")
-    print("P1_VOICE_TEST NO-GO UNTIL: auth assumption independently validated, local-only key/approval configured, and one bounded inference test separately authorised.")
+    require(len(instances) == 1 and instances[0].get("status") == "READY" and
+            instances[0].get("modelId") == "qwen3_tts_voicedesign", "Qwen3 TTS not READY")
+    print("QWEN_VOICEDESIGN_METADATA PASS qwen3-vd READY")
+    print("AUTH_HOLD: LiteLLM POST chat authentication not verified via GET-only checks")
+    print("P1_INFERENCE NO-GO until billing, auth and bounded real-test approval gates pass")
 
 
 if __name__ == "__main__":

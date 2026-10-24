@@ -2,7 +2,7 @@
 
 **Updated:** 2026-10-25 (AEDT)
 **Goal:** a proven, locally hosted single-speaker voice reference architecture, followed by switchable STT engines, a secured LAN WebUI, diarization and Unreal integrations.
-**Execution policy:** no ACPX, no paid inference, no cloud fallback, no unsolicited GitHub pushes or merges, and no changes to unrelated containers. A checked item means **verified**, not just code written.
+**Execution policy:** no ACPX, no paid inference, cloud providers may be selected only by the locally hosted LiteLLM gateway, no unsolicited GitHub pushes or merges, and no changes to unrelated containers. A checked item means **verified**, not just code written.
 
 ## Status dashboard (live verified 2026-10-25)
 
@@ -27,31 +27,34 @@
 
 **Audit:** [P0-AUDIT-2026-10-25.md](P0-AUDIT-2026-10-25.md) contains source evidence, exact routing constraints, offline results, blockers and no-go explanation. Re-run `.venv/bin/python p0_preflight.py` before any authorised inference.
 
-- [x] Verified **single** `bonsai-local` LiteLLM entry → `custom_openai/bonsai2-pq2-32k` → `http://127.0.0.1:1234/v1`; backend and `:8000` advertise correct model; zero per-route retries; no configured fallback; direct-LAN callback bypass.
-- [x] Source-only Pipecat model allowlist updated: ONLY `bonsai-local` accepted; `bonsai`, `delegation`, `small`, `large` and other aliases fail closed in offline tests.
+- [x] **Owner routing clarification, 2026-10-25:** Pipecat uses a local LiteLLM HTTP gateway, but LiteLLM may forward to **cloud** providers. The former `bonsai-local`-only allowlist is superseded; model/provider choice belongs to LiteLLM.
+- [x] Pipecat defaults to generic model-group **`tiny`** and permits valid configurable role slugs from `LITELLM_MODEL`; no underlying model or provider is hard-coded.
+- [x] Read-only LiteLLM audit: live `tiny` includes multiple Groq/NVIDIA/Gemini/OpenRouter/Cloudflare members and a `tiny-fallback` group; membership and billing can change independently of Pipecat.
+- [ ] **BILLING HOLD:** Independently verify whether all `tiny` and `tiny-fallback` routes are zero-cost for this account; no paid fallback or actual model call authorised during this source-only task.
+- [x] Earlier `bonsai-local`-only routing verification is retained in P0-AUDIT as **historical evidence**, not current Pipecat policy.
 - [ ] **AUTH HOLD:** verify inbound LiteLLM chat authentication, not merely anonymous GET: no `general_settings.master_key` or live `LITELLM_MASTER_KEY` observed; gateway listens on `0.0.0.0:8000`; `LITELLM_MASTER_KEY_PENDING` is not equivalent. Never fabricate or extract real credentials.
 - [x] Read-only Faster-Whisper API contract verified from live OpenAPI and `~/faster-whisper/server.py`: multipart `file`, default model `whisper-1`, optional `language`, JSON `text`; Pipecat's exact default fields covered by mocked test.
 - [x] Read-only Qwen3 VoiceDesign `/v1/audio/speech` static contract: `instructions`→engine `instruction`, WAV PCM16 response, optional voice omitted; isolated adapter and sample-rate lifecycle corrected.
 - [x] Isolated mocks test malformed/oversized WAV, stereo conversion, 48-to-24 kHz sample conversion, invalid text, HTTP errors, redirects disabled and VoiceDesign instruction required.
 - [x] Preserved source SHAs, checked `pip check`, offline regressions, current services, and 44 GiB remaining root space. **35/35 tests pass.** No inference or deployed service changed.
-- [ ] Check auth + optional DB-stored route overrides and create protected 0600 `.env` with an *authorised* local-only client credential or explicitly approved loopback test arrangement; do not copy a provider secret.
+- [ ] Check auth, actual `tiny` pool/fallback pricing and optional DB-stored route overrides; create protected 0600 `.env` with an *authorised* local LiteLLM client credential or explicitly approved loopback test arrangement; do not copy a provider secret.
 - [ ] Approve one bounded real STT, LLM, and TTS inference test separately. This source-only P0 request does not authorise it.
 - [ ] Before LAN exposure, cap FastAPI Faster-Whisper uploads (current `await file.read()` has no handler size limit); review CORS/browser access, model-management endpoints, identity and WebRTC/HTTPS protection.
 
-**P0 outcome:** Technical model/API compatibility GO; first P1 model inference test **NO-GO pending chat authentication and explicit bounded test approval**. The auditable P0 script runs only GET requests and does not request inference.
+**P0 outcome:** Generic `tiny` API and source compatibility GO; first P1 model inference test **NO-GO pending chat authentication, zero-cost fallback verification and explicit bounded test approval**. The auditable P0 script runs only GET requests and does not request inference.
 
 ## P1 — Prove one synthetic single-speaker end-to-end reference turn
 
 - [ ] Prepare a tiny, rights-clear synthetic/recorded 16 kHz mono WAV fixture; do not use private household recordings as test data.
 - [ ] After the execution gate, send **one bounded local-only** STT request to Faster-Whisper `:9002`; verify nonempty accurate transcription.
-- [ ] Send its text through the allowlisted LiteLLM `:8000` route; verify assistant reply and local backend identity.
+- [ ] Send its text through locally hosted LiteLLM `:8000` as `tiny`; verify actual backend identity, cost/rate-limit guards and reply size.
 - [ ] Send bounded response text to Qwen3 TTS `:18081` using the verified request shape; inspect WAV header/audio frames, sample rate and durations.
 - [ ] Exercise the isolated PCM conversion/resampler; reject malformed/non-WAV/oversized TTS responses.
 - [ ] Record per-stage latency (STT end-to-text, LLM first token/full reply, TTS first playable audio/full clip) and total speech-turn latency. Never log raw audio, tokens or prompts beyond fictional fixtures.
 - [ ] Enforce one active test conversation, timeouts, memory/CPU limits and a clear manual stop/rollback.
-- [ ] Run a negative test for unavailable local services; **fail closed**, never switch to cloud.
+- [ ] Run negative tests for unavailable local services; **fail closed at Pipecat** without bypassing the gateway. Approved cloud backends are selected by LiteLLM only.
 
-**P1 done when:** one real audio → transcript → local LLM → spoken WAV/PCM exchange completes with reproducible timing and no cloud calls.
+**P1 done when:** one real audio → transcript → local LLM → spoken WAV/PCM exchange completes with reproducible timing; any cloud LLM call must travel through LiteLLM and meet zero-cost approval gates.
 
 ## P2 — Working Pipecat reference pipeline (local loopback)
 
@@ -126,7 +129,7 @@
 
 - **Today/next:** P0 → P1 → P2 → P3 is the critical path. P4 can progress in source-only/test mode in parallel. P5/P6/P7 are deferred.
 - **Do not use ACPX**; use direct authorised Terminal and local offline tests.
-- **Do not invoke ElevenLabs or any paid/cloud service**. Verify actual LiteLLM route ownership, not just a familiar model alias.
+- **No paid inference**: cloud providers may be selected by the locally hosted LiteLLM gateway. Verify the current `tiny` pool and all fallbacks are within agreed zero-cost boundaries before inference.
 - **Protect existing services:** LiteLLM, Faster-Whisper :9002, Nemotron ASR :18080, Qwen3 TTS :18081 and other workloads.
 - **Separate agent owns diarization**: do not claim 17861/18766 operational until readback confirms it.
 - **Keep canonical audio.cpp-hub checkout unmodified** pending audited patch approval. Only an isolated candidate exists.

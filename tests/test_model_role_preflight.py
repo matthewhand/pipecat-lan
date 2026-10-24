@@ -1,0 +1,60 @@
+"""Synthetic model-group routing tests: no credentials, network or inference."""
+from p0_preflight import inspect_route
+
+
+def synthetic_config(primary, fallback):
+    return {
+        "model_list": [
+            {"model_name": "tiny", "litellm_params": {"model": model}}
+            for model in primary
+        ] + [
+            {"model_name": "tiny-fallback", "litellm_params": {"model": model}}
+            for model in fallback
+        ],
+        "router_settings": {
+            "fallbacks": [{"tiny": ["tiny-fallback"]}],
+            "model_group_alias": {"conversational": "tiny"},
+        },
+    }
+
+
+def test_tiny_alias_is_stable_when_provider_models_rotate():
+    a = inspect_route(
+        synthetic_config(["groq/first", "gemini/second"], ["openrouter/third"]),
+        "tiny",
+    )
+    b = inspect_route(
+        synthetic_config(["nvidia/new-model"], ["cloudflare/new-model"]),
+        "tiny",
+    )
+    assert a["role"] == b["role"] == "tiny"
+    assert a["groups"] == b["groups"] == ["tiny", "tiny-fallback"]
+    assert a["member_counts"] == {"tiny": 2, "tiny-fallback": 1}
+    assert b["member_counts"] == {"tiny": 1, "tiny-fallback": 1}
+    assert a["fallback_exists"] and b["fallback_exists"]
+
+
+def test_alias_resolves_without_hardcoding_provider():
+    result = inspect_route(
+        synthetic_config(["gemini/new-version"], ["openrouter/rotated"]),
+        "conversational",
+    )
+    assert result["role"] == "conversational"
+    assert result["resolved"] == "tiny"
+    assert result["groups"] == ["tiny", "tiny-fallback"]
+
+
+def test_dynamic_database_role_is_flagged_not_misrepresented_as_verified():
+    result = inspect_route(
+        {"model_list": [], "router_settings": {"fallbacks": []}},
+        "new-generic-role",
+    )
+    assert result["config_found"] is False
+    assert result["member_counts"] == {"new-generic-role": 0}
+
+
+def test_fallback_loop_is_bounded_without_infinite_iteration():
+    config = synthetic_config(["gemini/model"], ["openrouter/model"])
+    config["router_settings"]["fallbacks"].append({"tiny-fallback": ["tiny"]})
+    result = inspect_route(config, "tiny")
+    assert result["groups"] == ["tiny", "tiny-fallback"]
