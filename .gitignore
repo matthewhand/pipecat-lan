@@ -5,3 +5,6 @@ __pycache__/
 .pytest_cache/
 *.pyc
 *.log
+rollback/
+stage-nemotron-*.sh
+swap-nemotron-*.py

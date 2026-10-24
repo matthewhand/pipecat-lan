@@ -44,7 +44,7 @@ class Settings:
     def from_env(cls):
         llm = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
         stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:9002/v1"), "STT_BASE_URL")
-        hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18080/v1"), "TTS_HUB_BASE_URL")
+        hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
         model = os.getenv("LITELLM_MODEL", "").strip()
         if not model or len(model) > 128 or any(c in model for c in "\r\n"):
             raise ValueError("Set LITELLM_MODEL to a verified local-only LiteLLM route")
@@ -54,7 +54,7 @@ class Settings:
         return cls(
             llm, model, key, stt,
             os.getenv("STT_MODEL", "whisper-1").strip(),
-            hub, os.getenv("TTS_MODEL", "breeze").strip(),
-            os.getenv("TTS_VOICE", "default").strip(),
+            hub, os.getenv("TTS_MODEL", "qwen3-vd").strip(),
+            os.getenv("TTS_VOICE", "").strip(),
             os.getenv("TTS_INSTRUCTIONS", "").strip()
         )

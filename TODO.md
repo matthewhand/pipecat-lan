@@ -24,6 +24,13 @@
 - [ ] Test browser microphone over trusted HTTPS with identity-aware access and fail-closed binding.
 - [ ] Start only an isolated, resource-capped demo with rollback and stop procedure; verify from second LAN device.
 
+## P1b — Primary hub ASR model loaded (2026-10-25)
+- [x] Unloaded `breeze` and retained original GGUF + protected rollback metadata.
+- [x] Installed official Nemotron 3.5 ASR Streaming 0.6B Q8 model; SHA-256 verified.
+- [x] `nemotron-asr` on :18080 READY, `qwen3-vd` TTS :18081 remains READY.
+- [ ] Actual short rights-clear transcription inference and correctness/latency test.
+- [ ] Deploy audited multipart proxy patch or add narrowly scoped native ASR adapter before routing Pipecat STT through :18080.
+
 ## P2 — Hub ASR proxy integration
 - [ ] Full independent static security review of commit in isolated clone.
 - [ ] Build/download nothing in canonical repo until separately approved.

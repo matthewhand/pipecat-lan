@@ -9,12 +9,12 @@ Tested against Pipecat v1.14.0 source API. Runner uses SmallWebRTC prebuilt brow
 Browser <-> SmallWebRTC Pipecat
  -> local Faster-Whisper :9002 (/v1/audio/transcriptions)
  -> local LiteLLM :8000 (/v1/chat/completions, route MUST be locally allowlisted)
- -> local audio.cpp-hub :18080 (/v1/audio/speech; WAV adapter)
+ -> local audio.cpp-hub Qwen3 :18081 (/v1/audio/speech; WAV adapter)
  -> Browser.
 
 ## Host-only development setup
 
-python3 -m venv .venv
+python3 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
 .venv/bin/pip install --no-cache-dir -r requirements.txt
 cp .env.example .env
 chmod 600 .env
@@ -37,4 +37,7 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 - Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
 - No ElevenLabs configured; no cloud fallback.
 - Hub multipart transcription source patch is separate, not applied to running hub.
-- Existing 7860 (LeapTalk) and 7861 (ROCm voice agent) are untouched.
+- Owner stopped former 7860 (LeapTalk) and 7861 (ROCm Voice Agent) services; neither has been repurposed.
+- Primary audio.cpp-hub :18080 now hosts Nemotron 3.5 ASR Q8, instance name nemotron-asr.
+- Pipecat still targets the standalone Faster-Whisper :9002 for STT until the multipart hub patch or a native adapter is deployed.
+- Qwen3 VoiceDesign :18081 remains the prototype TTS endpoint; actual Qwen3 WAV inference format is not yet verified.
