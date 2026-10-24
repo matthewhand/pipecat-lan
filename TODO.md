@@ -1,61 +1,132 @@
-# Forward TODO — Ubuntu-Max Pipecat LAN stack
+# Pipecat LAN on Ubuntu-Max — Forward TODO
 
-## Completed on 2026-10-25
-- [x] Live inventory: ports 7860 LeapTalk and 7861 ROCm voice-agent; neither modified
-- [x] Pinned, isolated Pipecat 1.14.0 venv and browser runner loopback smoke
-- [x] Existing LiteLLM, Faster-Whisper, audio.cpp-hub GET readiness checks (HTTP 200)
-- [x] Safe WAV TTS adapter, STT and LLM configuration, no cloud fallbacks
-- [x] Python offline tests 13/13 and pip check, no inference
-- [x] Separate Go audio.cpp-hub multipart patch, 32 MiB upload cap, full offline Go tests pass
-- [x] Cactus Whistle stretch research (not installed)
+**Updated:** 2026-10-25 (AEDT)
+**Goal:** a proven, locally hosted single-speaker voice reference architecture, followed by switchable STT engines, a secured LAN WebUI, diarization and Unreal integrations.
+**Execution policy:** no ACPX, no paid inference, no cloud fallback, no unsolicited GitHub pushes or merges, and no changes to unrelated containers. A checked item means **verified**, not just code written.
 
-## P0 — Pre-live security / correctness
-- [ ] Resolve exact LiteLLM model route to a locally hosted backend; verify auth and no paid failover by config audit.
-- [ ] Verify backend schema and TTS voice requirements without inference; choose Breeze or Qwen3.
-- [ ] Review vulnerability surface: hub CORS "*" and /api management endpoints; isolate browser UI from these.
-- [ ] Configure minimal privileges, outbound firewall policy, HTTPS origin and WebRTC UDP reachability.
-- [ ] Perform independent source/security review, check lock/provenance, collect rollback and disk reserve.
-- [ ] Confirm protected concurrent jobs and choose explicit operator approval for controlled live testing.
+## Status dashboard (live verified 2026-10-25)
 
-## P1 — Bounded end-to-end local validation
-- [ ] Configure protected local-only .env (never commit or print secret); select a verified LiteLLM LAN backend.
-- [ ] Authorize a single bounded synthetic STT request with local Faster-Whisper and a bounded TTS request to hub.
-- [ ] Validate WAV return, sample rate, VAD, first speech, chat completion, interruption latency.
-- [ ] Test browser microphone over trusted HTTPS with identity-aware access and fail-closed binding.
-- [ ] Start only an isolated, resource-capped demo with rollback and stop procedure; verify from second LAN device.
+| Component | Port | Status | Evidence / caveat |
+|---|---:|---|---|
+| Pipecat 1.14.0 staged source | 8186 proposed | [x] Source + loopback WebUI smoke | Prototype at `~/dev/pipecat-lan-private`; port 8186 **not presently serving** |
+| Faster-Whisper STT | 9002 | [x] Health HTTP 200 | Initial reference STT; transcription inference still untested in this prototype |
+| LiteLLM LAN gateway | 8000 | [x] Health checked earlier | Must verify the selected route is **exclusively on-device** before calls |
+| audio.cpp Nemotron 3.5 ASR Q8 | 18080 | [x] READY | Hub advertises `nemotron-asr`; no actual transcription validated yet |
+| audio.cpp Qwen3 VoiceDesign TTS | 18081 | [x] READY | Hub advertises `qwen3-vd`; exact speech request/PCM-WAV format unverified |
+| Hub multipart transcription patch | not deployed | [x] Isolated Go candidate + tests | `~/dev/audio-cpp-hub-transcriptions-private` @ `0dcf262`; canonical hub unchanged |
+| LeapTalk | 7860 | [x] Stopped by owner | No intention to restart for Pipecat |
+| Old ROCm voice agent | 7861 / 8766 | [x] Stopped by owner | **Other agent owns** migration to 17861 / 18766 |
+| Cactus Whistle STT | TBD | [ ] Stretch | Research only; no weights or new service yet |
+| Browser-accessible secured LAN Pipecat | 8186 proposed | [ ] Not deployed | HTTPS, authentication, WebRTC/ICE and real microphone testing outstanding |
 
-## P1b — Primary hub ASR model loaded (2026-10-25)
-- [x] Unloaded `breeze` and retained original GGUF + protected rollback metadata.
-- [x] Installed official Nemotron 3.5 ASR Streaming 0.6B Q8 model; SHA-256 verified.
-- [x] `nemotron-asr` on :18080 READY, `qwen3-vd` TTS :18081 remains READY.
-- [ ] Actual short rights-clear transcription inference and correctness/latency test.
-- [ ] Deploy audited multipart proxy patch or add narrowly scoped native ASR adapter before routing Pipecat STT through :18080.
+**Source baselines:** Pipecat prototype current commit before this TODO revision `dd6e8e9`; canonical audio.cpp-hub `8b5dcab`; isolated multipart candidate `0dcf262`. After saving, use `git log -1` for the new TODO commit.
+**Baseline tests:** 13/13 Python offline tests, complete audio.cpp-hub patch Go test suite passing, `pip check` clean; SmallWebRTC `/client/` returned 200 on temporary loopback server and was stopped.
+**Capacity observation:** root filesystem ~44 GB free at 91% used; cap logs/downloads and avoid duplicate models.
 
-## P2 — Hub ASR proxy integration
-- [ ] Full independent static security review of commit in isolated clone.
-- [ ] Build/download nothing in canonical repo until separately approved.
-- [ ] Register a real audio.cpp-compatible ASR backend or design explicit allowlisted external STT bridge.
-- [ ] Add fictional negative integration tests: multipart forwarding, invalid names, 32MiB cap, lost upstream.
-- [ ] Benchmark against existing Faster-Whisper before production merge.
+## P0 — Next: local-only audio integration contracts (no inference)
 
-## P3 — Cactus Whistle (stretch)
-- [ ] Pin needle source and whistle.cact model SHA-256/licence.
-- [ ] Build isolated, CPU-capped STT microservice (16kHz WAV, 1 active request, timed size cap).
-- [ ] Prove zero network fetch at inference; API POST /v1/audio/transcriptions + /health.
-- [ ] Measure WER/latency on rights-clear English/Australian speech, compare to Faster-Whisper.
-- [ ] Add as a selectable endpoint, not automatic cloud failover.
+- [ ] Inspect LiteLLM's *effective* routing for one explicitly named local model, without disclosing tokens or configuration secrets; confirm no proxy to paid/cloud endpoints, no fallback and valid authentication.
+- [ ] Select that approved `LITELLM_MODEL` and set project-local protected `.env` (mode 0600), never commit its token.
+- [ ] Confirm Faster-Whisper's supported multipart `/v1/audio/transcriptions` request and response schema and intended model ID using only documented metadata/read-only requests.
+- [ ] Inspect Qwen3 VoiceDesign instance capabilities and supported `/v1/audio/speech` payload (`input`, `instructions`, optional `voice`, audio response format); validate compatibility with the isolated `HubWavTTSService` adapter.
+- [ ] Validate sample-rate contracts (16 kHz STT input; supported WAV PCM for TTS; 24 kHz Pipecat output), request size ceilings, timeouts, back-pressure and cancellation.
+- [ ] Check isolated dependency lock, engine/proxy versions, current container health, GPU budgets and free disk before live testing.
+- [ ] Preserve the existing Pipecat and hub Git SHAs; confirm no other agent is changing the same files.
+- [ ] Obtain separate go-ahead for any first real inference, config permission changes or production deployment.
 
-## P3b — Multi-speaker diarization (deferred)
-- [ ] Deferred diarization: reuse preserved ROCm Voice-Agent, test two+ speakers and overlapping turns AFTER a single-speaker reference architecture works; distinguish speaker diarization vs multi-channel capture.
+**P0 done when:** named zero-cost LAN-only model selected, STT/TTS schema compatibility documented, secrets stored safely, rollback ready. No external provider requirement.
 
-## P4 — Unreal demos
-- [ ] Official Pipecat Unreal demo: Unreal 5.8, C++ client, WebSocket local bot, functional world control.
-- [ ] Unreal Room: Windows ray tracing host, three audio channels, character hearing and scheduler,
-      replace Deepgram/Cartesia/Jev/Daily cloud assumptions with local equivalents.
-- [ ] No Unreal build or asset download before separate resource/licensing/authorization gate.
+## P1 — Prove one synthetic single-speaker end-to-end reference turn
 
-## Rollback / boundaries
-- Prototype path: ~/dev/pipecat-lan-private; remove only after separately approved (not running as a service).
-- Hub source-only clone: ~/dev/audio-cpp-hub-transcriptions-private; canonical remains ~/audio.cpp-hub.
-- Neither production containers nor listener ports 7860, 7861, 18080, 18081, 8000, 9002 changed.
-- No ACPX, hosted AI, credentials extracted, paid inference, GitHub pushes, PRs or merges.
+- [ ] Prepare a tiny, rights-clear synthetic/recorded 16 kHz mono WAV fixture; do not use private household recordings as test data.
+- [ ] After the execution gate, send **one bounded local-only** STT request to Faster-Whisper `:9002`; verify nonempty accurate transcription.
+- [ ] Send its text through the allowlisted LiteLLM `:8000` route; verify assistant reply and local backend identity.
+- [ ] Send bounded response text to Qwen3 TTS `:18081` using the verified request shape; inspect WAV header/audio frames, sample rate and durations.
+- [ ] Exercise the isolated PCM conversion/resampler; reject malformed/non-WAV/oversized TTS responses.
+- [ ] Record per-stage latency (STT end-to-text, LLM first token/full reply, TTS first playable audio/full clip) and total speech-turn latency. Never log raw audio, tokens or prompts beyond fictional fixtures.
+- [ ] Enforce one active test conversation, timeouts, memory/CPU limits and a clear manual stop/rollback.
+- [ ] Run a negative test for unavailable local services; **fail closed**, never switch to cloud.
+
+**P1 done when:** one real audio → transcript → local LLM → spoken WAV/PCM exchange completes with reproducible timing and no cloud calls.
+
+## P2 — Working Pipecat reference pipeline (local loopback)
+
+- [ ] Wire real Pipecat 1.14.0 SmallWebRTC transport, Silero VAD, `OpenAISTTService` (Faster-Whisper), `OpenAILLMService` (local LiteLLM), and Qwen3 `HubWavTTSService`.
+- [ ] Verify imports and service API lifecycle against the pinned installed Pipecat (prior `--help` and browser smoke passed; real audio has not).
+- [ ] Start only at `127.0.0.1:8186`; verify the built-in `/client/` UI, microphone capture and speaker playback in a trusted localhost test.
+- [ ] Validate conversation context, silence/VAD segmentation, interruptions (barge-in), cancellation and reconnect without orphan model requests.
+- [ ] Test two consecutive turns; report first-audio latency and end-to-end latency.
+- [ ] Add concise health/readiness, bounded error messages and logging with privacy controls.
+
+**P2 done when:** a repeatable two-turn localhost speech conversation succeeds using no hosted services.
+
+## P3 — Secure LAN WebUI + repeatable container deployment
+
+- [ ] Prepare isolated Docker Compose with pinned image/dependencies, restricted bind mounts, non-root where feasible, memory/CPU/PID/log limits, no new model downloads at startup and an explicit rollback.
+- [ ] Decide authorised HTTPS origin/reverse proxy; browser LAN microphones need a secure context (HTTP alone from another device is insufficient in normal browsers).
+- [ ] Confirm WebRTC ICE candidates/UDP and NAT/LAN firewall requirements; do not accidentally expose management interfaces or model secrets to browsers.
+- [ ] Add simple touch-friendly UI: Connect, microphone mute, push-to-talk/voice activity, transcript, assistant output, connection state and latency.
+- [ ] Add LAN authentication/access control, origin restrictions, rate/concurrency limits, session cleanup and safe log redaction. Keep audio.cpp-hub `/api/*` management endpoints server-side only.
+- [ ] Approve and deploy **only the Pipecat demo** on the chosen isolated port (8186 until reviewed); leave 7860/7861 and diarization work alone.
+- [ ] Verify from a second authorised LAN device, including mobile, over HTTPS; then document startup, shutdown and recovery.
+
+**P3 done when:** authenticated HTTPS LAN WebUI works on mobile/desktop with microphone, speaker, transcript, interruption and automatic cleanup, with no regression to existing services.
+
+## P4 — Native audio.cpp Nemotron STT (parallel integration, do not block P1)
+
+- [x] Unload Breeze on primary hub :18080; retain GGUF and protected rollback.
+- [x] Stage and verify Nemotron 3.5 Streaming 0.6B Q8, SHA-256 `c58b62c1bdd6c5d7b14b08126c5bd16c1289fee6e0d6ac0761dbd3aa6d714935`.
+- [x] Start `nemotron-asr` and verify READY on :18080; keep Qwen3 TTS on :18081 READY.
+- [ ] Execute one bounded, rights-clear local Nemotron transcription to verify *actual* recognition and measure latency; READY is not enough.
+- [ ] Independently security-review the isolated hub multipart patch, including 32 MiB upload cap, duplicate/missing fields, spooling cleanup, traversal/SSRF defence, response propagation and timeout behaviour.
+- [ ] Add fictional end-to-end Go tests that validate multipart forwarding and failed upstream, without running ASR.
+- [ ] Only after a separate approval, deploy the audited hub patch with backed-up production binary/config, immediate rollback and no changes to the other TTS hub.
+- [ ] Use the patched `POST /v1/audio/transcriptions` interface to switch Pipecat STT by configuration from Faster-Whisper to Nemotron.
+- [ ] Compare WER, CPU/GPU usage, memory and P50/P95 latency on the same rights-clear WAV fixtures; retain Faster-Whisper as selectable fallback **only if explicitly configured**.
+
+**P4 done when:** audio.cpp's Nemotron serves a working compatible STT endpoint, beats or justifies replacing the reference baseline and can be selected without source edits.
+
+## P5 — Cactus Whistle (CPU STT stretch)
+
+- [ ] Verify upstream implementation, model format, licence, revision and artifact SHA-256; assess CPU/ABI support and source trust.
+- [ ] Download only pinned approved ~17 MB Whistle weights to a separate storage location with space/rollback safeguards.
+- [ ] Build an isolated CPU-capped service with `/health` and OpenAI-style `/v1/audio/transcriptions` for bounded 16 kHz mono audio.
+- [ ] Require authenticated LAN/loopback access, limit duration/request size/concurrency, and prohibit fetches or cloud fallbacks at inference time.
+- [ ] Benchmark Australian English, quiet/noisy audio, punctuation, word accuracy, latency and load versus Nemotron and Faster-Whisper.
+- [ ] Add Whistle as a configurable STT choice only after it meets quality and latency gates.
+
+**P5 done when:** a fully offline, resource-capped, switchable Whistle STT backend passes the same benchmark and access-control suite.
+
+## P6 — Multi-speaker / diarization (external-agent dependency; deferred)
+
+- [ ] Receive the *other agent's* verified endpoint handoff for `http://10.0.0.30:17861/connect` and WebSocket port `18766`. **These ports are proposals, not yet live or verified in this Pipecat plan.**
+- [ ] Do not edit `nemotron-3-diarization` Compose, its environment, or its container while the other agent owns that recovery.
+- [ ] Once P2 or P3 is proven, independently verify diarization API contracts and align speaker IDs / timestamps / stream formats.
+- [ ] Test two speakers, sequential and overlapping turns using consented rights-clear recordings; distinguish diarization from separate microphone input channels.
+- [ ] Add speaker-aware Pipecat turn context only after single-speaker accuracy/latency remains stable.
+- [ ] Retain the basic single-speaker profile as a fast fallback.
+
+**P6 done when:** distinct speakers are reliably labelled without breaking interruption, privacy or basic STT.
+
+## P7 — Unreal integrations (after a stable P3)
+
+- [ ] Pin Pipecat Unreal Demo, C++ client and UE 5.8 versions; map WebSocket client to the fully local Pipecat bot.
+- [ ] Launch a basic Unreal scene driven by a validated single-speaker voice session; test connection loss and reconnection.
+- [ ] Assess Unreal Room's Windows/RTX and licence requirements, multiple audio/character sessions, spatial audio, timing and local replacements for managed services.
+- [ ] Add three-character interactions with independent speaker/voice assignment, then consider P6 diarization as appropriate.
+- [ ] Keep GPU/CPU memory and cost budgets separate from existing Ubuntu-Max workloads; no speculative Unreal downloads or builds.
+
+**P7 done when:** official demo and then Unreal Room work on a supported UE workstation while Ubuntu-Max hosts only the local backend services.
+
+## Change gates, rollback and source ownership
+
+- **Today/next:** P0 → P1 → P2 → P3 is the critical path. P4 can progress in source-only/test mode in parallel. P5/P6/P7 are deferred.
+- **Do not use ACPX**; use direct authorised Terminal and local offline tests.
+- **Do not invoke ElevenLabs or any paid/cloud service**. Verify actual LiteLLM route ownership, not just a familiar model alias.
+- **Protect existing services:** LiteLLM, Faster-Whisper :9002, Nemotron ASR :18080, Qwen3 TTS :18081 and other workloads.
+- **Separate agent owns diarization**: do not claim 17861/18766 operational until readback confirms it.
+- **Keep canonical audio.cpp-hub checkout unmodified** pending audited patch approval. Only an isolated candidate exists.
+- **Breeze rollback:** original GGUF and permission-restricted launch data at `~/dev/pipecat-lan-private/rollback/breeze-20261025.json`; do not restart unless swapping back is explicitly required.
+- **Rollback Pipecat:** stop only its isolated process/container, revert its own Compose/config, and restore prior project commit. Never restart shared model gateways just to recover Pipecat.
+- **Before any production change:** compare SHA, current service health, concurrent jobs, free disk, network exposure, backups and permission gates; abort on drift.
+- **Current record:** `~/ubuntu-max.local/projects/pipecat-lan.md` contains host evidence; update it with observed results at every milestone.
