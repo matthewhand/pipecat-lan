@@ -4,6 +4,7 @@ load_dotenv(override=False)
 
 from config import Settings
 from hub_tts import HubWavTTSService
+from voice_policy import GuardedVoiceLLMService
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
@@ -13,7 +14,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair, LLMUserAggregatorParams,
 )
 from pipecat.runner.types import RunnerArguments
-from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.services.openai.stt import OpenAISTTService
 from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
@@ -29,11 +29,19 @@ async def bot(runner_args: RunnerArguments):
         api_key="local-stt-only", base_url=cfg.stt_url,
         settings=OpenAISTTService.Settings(model=cfg.stt_model),
     )
-    llm = OpenAILLMService(
+    llm = GuardedVoiceLLMService(
         api_key=cfg.llm_key, base_url=cfg.llm_url,
-        settings=OpenAILLMService.Settings(
+        context_tokens=cfg.llm_context_tokens,
+        reply_tokens=cfg.llm_reply_tokens,
+        cooldown_seconds=cfg.llm_429_cooldown_seconds,
+        settings=GuardedVoiceLLMService.Settings(
             model=cfg.llm_model,
-            system_instruction="You are a local voice assistant. Reply briefly in plain spoken language.",
+            system_instruction=(
+                "You are a concise voice assistant. Reply briefly in natural spoken "
+                "language, without verbose formatting. You may use cloud models "
+                "only through the locally hosted LiteLLM routing gateway."
+            ),
+            max_completion_tokens=cfg.llm_reply_tokens,
         ),
     )
     tts = HubWavTTSService(

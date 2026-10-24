@@ -1,0 +1,188 @@
+"""No-network, fail-closed voice LLM policy for Pipecat 1.14.0.
+
+Only text conversation is supported in this stage. The context guard uses an
+intentionally conservative UTF-8-byte upper bound, not an exact provider token
+count. It reserves output tokens and message framing before invoking LiteLLM.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from openai import APIStatusError
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.utils.types import NOT_GIVEN
+from pipecat.utils.errors import ErrorCategory
+from pipecat.services.openai.llm import OpenAILLMService
+
+CONTEXT_WINDOW_TOKENS = 8192
+REPLY_TOKENS = 512
+TOKENIZER_SAFETY_TOKENS = 512
+PER_MESSAGE_OVERHEAD_TOKENS = 64
+MAX_HISTORY_MESSAGES = 96
+MAX_RETRY_AFTER_SECONDS = 120
+
+# Shared across instances on the same Pipecat process/event loop; never queue
+# additional simultaneous LLM generations or retry 429s from this client.
+_TURN_LOCK = asyncio.Lock()
+_blocked_until = 0.0
+
+
+class VoiceTurnRejected(RuntimeError):
+    """Capacity, rate-limit, or unsupported-content rejection without inference."""
+
+
+@dataclass(frozen=True)
+class BudgetReport:
+    bounded_tokens: int
+    pruned_messages: int
+
+
+def _message_bound(message: dict[str, Any]) -> int:
+    if not isinstance(message, dict):
+        raise VoiceTurnRejected("Only text messages are supported")
+    if message.get("role") not in {"system", "developer", "user", "assistant"}:
+        raise VoiceTurnRejected("Unrecognised message role")
+    if set(message) - {"role", "content", "name"}:
+        raise VoiceTurnRejected("Tool calls and multimodal fields are unavailable")
+    content = message.get("content")
+    if not isinstance(content, str):
+        raise VoiceTurnRejected("Only plain-text conversation content is supported")
+    # Bound the entire serialised role/content/name envelope, including Unicode.
+    return len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + PER_MESSAGE_OVERHEAD_TOKENS
+
+
+def bound_context(context: LLMContext, *, window: int = CONTEXT_WINDOW_TOKENS,
+                  reply: int = REPLY_TOKENS, system_instruction: str = "") -> BudgetReport:
+    if not (2048 <= window <= CONTEXT_WINDOW_TOKENS and 32 <= reply <= REPLY_TOKENS):
+        raise VoiceTurnRejected("Invalid bounded context or reply limit")
+    messages = list(context.get_messages())
+    if not messages or len(messages) > MAX_HISTORY_MESSAGES * 50:
+        raise VoiceTurnRejected("Invalid conversation history")
+    # No tool schemas, assistant tool messages or attached files in P0.5.
+    if context.tools is not NOT_GIVEN or context.tool_choice is not NOT_GIVEN:
+        raise VoiceTurnRejected("Tool schemas are unsupported by bounded voice mode")
+
+    # Reject unsupported content anywhere, even if later pruning might hide it.
+    bound = [_message_bound(m) for m in messages]
+    instruction_bytes = len(system_instruction.encode("utf-8"))
+    fixed_cost = instruction_bytes + PER_MESSAGE_OVERHEAD_TOKENS + reply + TOKENIZER_SAFETY_TOKENS
+    budget = window - fixed_cost
+    if budget < 0:
+        raise VoiceTurnRejected("System instructions exceed the voice context budget")
+
+    # Preserve all leading system/developer messages and latest user turn.
+    system_end = 0
+    while system_end < len(messages) and messages[system_end]["role"] in {"system", "developer"}:
+        system_end += 1
+    if any(m["role"] in {"system", "developer"} for m in messages[system_end:]):
+        raise VoiceTurnRejected("Late system/developer instructions are unsupported")
+    if not any(m["role"] == "user" for m in messages[system_end:]):
+        raise VoiceTurnRejected("No user turn to send")
+
+    newest = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    keep = list(range(system_end)) + list(range(newest, len(messages)))
+    if sum(bound[i] for i in keep) > budget:
+        raise VoiceTurnRejected("The newest user turn exceeds the 8K voice budget")
+
+    # Preserve the most recent history *turns*. Older user and assistant messages
+    # are only retained together; avoid dangling oldest assistant messages.
+    groups: list[list[int]] = []
+    current: list[int] = []
+    for i in range(system_end, newest):
+        if messages[i]["role"] == "user":
+            if current:
+                groups.append(current)
+            current = [i]
+        elif current:
+            current.append(i)
+        else:
+            # Skip orphan assistant messages from an incomplete early turn.
+            continue
+    if current:
+        groups.append(current)
+
+    for group in reversed(groups):
+        if (len(keep) + len(group) <= MAX_HISTORY_MESSAGES and
+                sum(bound[i] for i in keep) + sum(bound[i] for i in group) <= budget):
+            keep.extend(group)
+        else:
+            break
+
+    keep_set = set(keep)
+    trimmed = [msg for i, msg in enumerate(messages) if i in keep_set]
+    total = fixed_cost + sum(_message_bound(m) for m in trimmed)
+    if total > window or len(trimmed) > MAX_HISTORY_MESSAGES:
+        raise VoiceTurnRejected("Conversation context exceeded safe budget")
+
+    if len(trimmed) != len(messages):
+        # Shared LLMContext object is used by user and assistant aggregators.
+        # In-place pruning keeps future turns bounded as well.
+        context.set_messages(trimmed)
+    return BudgetReport(total, len(messages) - len(trimmed))
+
+
+def _cooldown_seconds(error: APIStatusError, default_seconds: int) -> float:
+    value = getattr(getattr(error, "response", None), "headers", {}).get("retry-after", "")
+    try:
+        seconds = float(value)
+        if not 0 < seconds < float("inf"):
+            raise ValueError()
+    except (TypeError, ValueError, OverflowError):
+        seconds = float(default_seconds)
+    return max(1.0, min(seconds, MAX_RETRY_AFTER_SECONDS))
+
+
+class GuardedVoiceLLMService(OpenAILLMService):
+    """Streaming LiteLLM client: one in-flight request, zero SDK retries."""
+
+    def __init__(self, *, context_tokens: int = CONTEXT_WINDOW_TOKENS,
+                 reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60, **kwargs):
+        if not (2048 <= context_tokens <= CONTEXT_WINDOW_TOKENS and
+                32 <= reply_tokens <= REPLY_TOKENS and
+                30 <= cooldown_seconds <= 300):
+            raise ValueError("Invalid voice LLM safety limits")
+        self._context_tokens = context_tokens
+        self._reply_tokens = reply_tokens
+        self._cooldown_seconds = cooldown_seconds
+        super().__init__(retry_on_timeout=False, **kwargs)
+        # OpenAI Python SDK normally retries failed requests twice by default.
+        # Pipecat must not amplify provider/LiteLLM 429s.
+        self._client = self._client.with_options(max_retries=0, timeout=45.0)
+
+    async def _reject(self, description: str):
+        # A 429 or a busy turn is transient, not grounds to permanently mark
+        # the whole Pipecat pipeline unusable. Never expose provider errors,
+        # auth material or full prompts to the browser.
+        await self.push_error(error_msg=description, category=ErrorCategory.APPLICATION)
+
+    async def _process_context(self, context: LLMContext):
+        global _blocked_until
+        if time.monotonic() < _blocked_until:
+            return await self._reject("Voice LLM is cooling down after rate limiting")
+        if _TURN_LOCK.locked():
+            return await self._reject("Another voice turn is already running")
+        async with _TURN_LOCK:
+            if time.monotonic() < _blocked_until:
+                return await self._reject("Voice LLM is cooling down after rate limiting")
+            try:
+                bound_context(
+                    context, window=self._context_tokens, reply=self._reply_tokens,
+                    system_instruction=self._settings.system_instruction or ""
+                )
+            except VoiceTurnRejected:
+                return await self._reject("Voice conversation exceeded bounded context or contains unsupported content")
+            try:
+                # Pipecat 1.14.0 consumes incremental OpenAI streaming chunks.
+                await super()._process_context(context)
+            except APIStatusError as exc:
+                if exc.status_code == 429:
+                    _blocked_until = max(
+                        _blocked_until, time.monotonic() +
+                        _cooldown_seconds(exc, self._cooldown_seconds)
+                    )
+                    return await self._reject("Voice LLM rate-limited; cooldown active")
+                raise

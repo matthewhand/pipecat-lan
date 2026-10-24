@@ -33,6 +33,23 @@ chmod 600 .env
 LAN web/mic access requires separate secure HTTPS termination, identity controls
 and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gates.
 
+## P0.5 voice safety (source-only)
+
+- Default `LITELLM_MODEL=tiny`; Pipecat accesses only the local LiteLLM gateway.
+- Conversation context is limited to `LLM_CONTEXT_TOKENS=8192`, including system
+  instructions, whole text turns, reply reservation and conservative safety headroom.
+  The bound uses UTF-8 byte counts, **not** a model-specific tokenizer; oversized
+  latest user turns and unsupported tools/multimodal payloads fail closed.
+- `LLM_MAX_REPLY_TOKENS=512` sets Pipecat's `max_completion_tokens`, with
+  `stream=True` where supported. A single per-process LLM generation is allowed.
+- The OpenAI SDK makes **zero** automatic retries; visible 429s open a per-process
+  cooldown (default 60s). LiteLLM's independent router retries/fallbacks still
+  need separate operational approval and cost assurances.
+- See [P0.5 audit](P0.5-AUDIT-2026-10-25.md). First inference is **NO-GO** until
+  all reachable `tiny`/fallback billing and gateway authentication gates clear.
+- Offline regression: `.venv/bin/python -m pytest -q tests`; read-only metadata:
+  `.venv/bin/python p0_preflight.py`. Neither requests inference.
+
 ## Known limits
 
 - The selected LiteLLM model is a **configurable generic group** (`tiny` by default).

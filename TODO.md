@@ -43,6 +43,23 @@
 
 **P0 outcome:** Generic `tiny` API and source compatibility GO; first P1 model inference test **NO-GO pending chat authentication, zero-cost fallback verification and explicit bounded test approval**. The auditable P0 script runs only GET requests and does not request inference.
 
+## P0.5 — Bounded voice routing and anti-429 safeguards (2026-10-25)
+
+**Full evidence:** [P0.5-AUDIT-2026-10-25.md](P0.5-AUDIT-2026-10-25.md). This milestone is **source-only GO; P1 live inference still NO-GO**.
+
+- [x] Keep dynamic generic LiteLLM group **`tiny`**; no underlying provider pinned. Defaults are configurable in `.env.example`.
+- [x] Bound total voice context to **8192** conservative UTF-8-byte token equivalents, *including* **512** maximum output tokens, an extra 512-token safety reserve, system instructions, message frames and history. Prune old complete turns, retain most recent user message, reject oversized new turns.
+- [x] Configure Pipecat 1.14.0 OpenAI LLM service with **streaming where supported** and `max_completion_tokens=512`. Do not promise latency before a live benchmark.
+- [x] Require **one active LLM generation per Python process**; reject simultaneous requests without queueing. No distributed concurrency protection or full STT/TTS session lock yet.
+- [x] Disable SDK and Pipecat timeout retries; a visible HTTP 429 triggers bounded cooldown and a recoverable fail-closed error without a second client request. **LiteLLM's own upstream retries/fallbacks remain unchanged.**
+- [x] Offline regressions pass **67/67**, Python compile checks and `pip check` pass; no live inference, downloads, production writes, ACPX or diarization changes.
+- [x] Read-only `tiny` route inventory: **7 primary** + **6 fallback** deployments; dynamic Cloudflare, Gemini, Groq, NVIDIA and OpenRouter members.
+- [ ] **COST HOLD:** Prove effective account-level zero-cost guarantees for *all* reachable `tiny` routes/fallbacks before inference. LiteLLM cost metadata and `:free` suffixes are not enough; Cloudflare can charge for overage on paid Workers accounts.
+- [ ] **AUTH HOLD:** Determine actual LiteLLM chat POST authentication and approve narrow 0600 client config or supervised loopback-only test. No production access control changes.
+- [ ] Obtain explicit approval for exactly one bounded synthetic STT → LLM → TTS test after all gates pass.
+
+**P0.5 outcome:** code controls validated offline. **P1 NO-GO** until billing, auth, and independently approved inference execution gates are cleared.
+
 ## P1 — Prove one synthetic single-speaker end-to-end reference turn
 
 - [ ] Prepare a tiny, rights-clear synthetic/recorded 16 kHz mono WAV fixture; do not use private household recordings as test data.

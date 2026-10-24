@@ -41,6 +41,16 @@ def local_url(value: str, name: str) -> str:
         raise ValueError(f"{name} must specify a port")
     return value.rstrip("/")
 
+def bounded_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name, str(default))
+    if not raw.isascii() or not raw.isdecimal():
+        raise ValueError(f"{name} must be a decimal integer")
+    value = int(raw)
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     llm_url: str
@@ -52,6 +62,9 @@ class Settings:
     tts_model: str
     tts_voice: str
     tts_instructions: str
+    llm_context_tokens: int
+    llm_reply_tokens: int
+    llm_429_cooldown_seconds: int
 
     @classmethod
     def from_env(cls):
@@ -66,10 +79,16 @@ class Settings:
         tts_instructions = os.getenv("TTS_INSTRUCTIONS", "").strip()
         if tts_model == "qwen3-vd" and not tts_instructions:
             raise ValueError("VoiceDesign TTS requires nonempty TTS_INSTRUCTIONS")
+        context_tokens = bounded_int("LLM_CONTEXT_TOKENS", 8192, minimum=2048, maximum=8192)
+        reply_tokens = bounded_int("LLM_MAX_REPLY_TOKENS", 512, minimum=32, maximum=512)
+        cooldown = bounded_int("LLM_429_COOLDOWN_SECONDS", 60, minimum=30, maximum=300)
+        if reply_tokens + 1024 >= context_tokens:
+            raise ValueError("Voice LLM context too small for output and safety reserves")
         return cls(
             llm, model, key, stt,
             os.getenv("STT_MODEL", "whisper-1").strip(),
             hub, tts_model,
             os.getenv("TTS_VOICE", "").strip(),
-            tts_instructions
+            tts_instructions,
+            context_tokens, reply_tokens, cooldown,
         )
