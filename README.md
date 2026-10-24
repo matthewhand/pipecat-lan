@@ -18,7 +18,9 @@ python3 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
 .venv/bin/pip install --no-cache-dir -r requirements.txt
 cp .env.example .env
 chmod 600 .env
-# Put verified local-only LITELLM_MODEL and local LITELLM_API_KEY in .env.
+# Only bonsai-local is allowlisted. Chat auth is not verified: consult P0-AUDIT-2026-10-25.md.
+# Do NOT invent/copy a production credential; separate approval is required before P1 inference.
+.venv/bin/python p0_preflight.py  # GET-only with zero-cloud route assertions
 .venv/bin/python doctor.py  # GET only, no inference
 .venv/bin/pytest -q
 
@@ -31,8 +33,9 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 ## Known limits
 
-- No end-to-end speech/inference test authorised: exact LiteLLM local route,
-  model capability and TTS voice format still need independent verification.
+- The selected LiteLLM route is bonsai-local, audited to 127.0.0.1:1234 with no route fallback;
+  inbound LiteLLM chat authentication is still unverified and real inference needs separate approval.
+- TTS VoiceDesign input/output format is source-verified but not confirmed by live synthesis.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
 - Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
 - No ElevenLabs configured; no cloud fallback.

@@ -33,7 +33,12 @@ def wav_to_pcm(data: bytes, target_rate: int = 24000) -> bytes:
 
 class HubWavTTSService(TTSService):
     def __init__(self, *, base_url: str, model: str, voice: str, instructions: str = ""):
+        if model == "qwen3-vd" and not instructions.strip():
+            raise ValueError("Qwen3 VoiceDesign requires voice instructions")
         super().__init__(sample_rate=24000, push_start_frame=True, push_stop_frames=True)
+        # Pipecat sets TTSService.sample_rate on StartFrame, and it is initially 0.
+        # Keep a concrete output contract even for isolated/mock service tests.
+        self.output_sample_rate = 24000
         self.url = base_url.rstrip("/") + "/audio/speech"
         self.model = model
         self.voice = voice
@@ -61,9 +66,9 @@ class HubWavTTSService(TTSService):
                         yield ErrorFrame(error="Local hub TTS returned oversized WAV")
                         return
                     raw = await response.content.read(MAX_WAV_BYTES + 1)
-            pcm = wav_to_pcm(raw, self.sample_rate)
+            pcm = wav_to_pcm(raw, self.output_sample_rate)
             await self.start_tts_usage_metrics(text)
             if pcm:
-                yield TTSAudioRawFrame(pcm, self.sample_rate, 1, context_id=context_id)
+                yield TTSAudioRawFrame(pcm, self.output_sample_rate, 1, context_id=context_id)
         except (aiohttp.ClientError, TimeoutError, ValueError, wave.Error) as exc:
             yield ErrorFrame(error=f"Local hub TTS failed: {type(exc).__name__}")

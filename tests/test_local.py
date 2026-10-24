@@ -43,3 +43,28 @@ def test_wav_reject_garbage_and_oversize():
         wav_to_pcm(b"not a wav")
     with pytest.raises(ValueError):
         wav_to_pcm(b"RIFF" + b"Z" * MAX_WAV_BYTES)
+
+@pytest.mark.parametrize("cloud_group", ["bonsai", "delegation", "small", "large", "gpt-4.1", "openrouter-nemotron-3.5-lightning", "whisper-local"])
+def test_cloud_or_other_llm_groups_fail_closed(cloud_group):
+    with patch.dict(os.environ, {"LITELLM_MODEL": cloud_group, "LITELLM_API_KEY": "nonsecret-placeholder"}, clear=True):
+        with pytest.raises(ValueError, match="allowlisted"):
+            Settings.from_env()
+
+def test_audited_local_model_requires_key():
+    with patch.dict(os.environ, {"LITELLM_MODEL": "bonsai-local", "LITELLM_API_KEY": ""}, clear=True):
+        with pytest.raises(ValueError, match="LITELLM_API_KEY"):
+            Settings.from_env()
+
+def test_audited_local_model_configuration():
+    with patch.dict(os.environ, {"LITELLM_MODEL": "bonsai-local", "LITELLM_API_KEY": "fictional-client-key", "TTS_INSTRUCTIONS": "A warm voice"}, clear=True):
+        cfg=Settings.from_env()
+    assert cfg.llm_model == "bonsai-local"
+    assert cfg.llm_url == "http://127.0.0.1:8000/v1"
+    assert cfg.stt_url == "http://127.0.0.1:9002/v1"
+    assert cfg.hub_url == "http://127.0.0.1:18081/v1"
+
+
+def test_voice_design_instruction_required():
+    with patch.dict(os.environ, {"LITELLM_MODEL": "bonsai-local", "LITELLM_API_KEY": "fictional-key", "TTS_INSTRUCTIONS": ""}, clear=True):
+        with pytest.raises(ValueError, match="TTS_INSTRUCTIONS"):
+            Settings.from_env()

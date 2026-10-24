@@ -23,18 +23,22 @@
 **Baseline tests:** 13/13 Python offline tests, complete audio.cpp-hub patch Go test suite passing, `pip check` clean; SmallWebRTC `/client/` returned 200 on temporary loopback server and was stopped.
 **Capacity observation:** root filesystem ~44 GB free at 91% used; cap logs/downloads and avoid duplicate models.
 
-## P0 — Next: local-only audio integration contracts (no inference)
+## P0 — Verified source/API contracts; auth approval still outstanding (2026-10-25)
 
-- [ ] Inspect LiteLLM's *effective* routing for one explicitly named local model, without disclosing tokens or configuration secrets; confirm no proxy to paid/cloud endpoints, no fallback and valid authentication.
-- [ ] Select that approved `LITELLM_MODEL` and set project-local protected `.env` (mode 0600), never commit its token.
-- [ ] Confirm Faster-Whisper's supported multipart `/v1/audio/transcriptions` request and response schema and intended model ID using only documented metadata/read-only requests.
-- [ ] Inspect Qwen3 VoiceDesign instance capabilities and supported `/v1/audio/speech` payload (`input`, `instructions`, optional `voice`, audio response format); validate compatibility with the isolated `HubWavTTSService` adapter.
-- [ ] Validate sample-rate contracts (16 kHz STT input; supported WAV PCM for TTS; 24 kHz Pipecat output), request size ceilings, timeouts, back-pressure and cancellation.
-- [ ] Check isolated dependency lock, engine/proxy versions, current container health, GPU budgets and free disk before live testing.
-- [ ] Preserve the existing Pipecat and hub Git SHAs; confirm no other agent is changing the same files.
-- [ ] Obtain separate go-ahead for any first real inference, config permission changes or production deployment.
+**Audit:** [P0-AUDIT-2026-10-25.md](P0-AUDIT-2026-10-25.md) contains source evidence, exact routing constraints, offline results, blockers and no-go explanation. Re-run `.venv/bin/python p0_preflight.py` before any authorised inference.
 
-**P0 done when:** named zero-cost LAN-only model selected, STT/TTS schema compatibility documented, secrets stored safely, rollback ready. No external provider requirement.
+- [x] Verified **single** `bonsai-local` LiteLLM entry → `custom_openai/bonsai2-pq2-32k` → `http://127.0.0.1:1234/v1`; backend and `:8000` advertise correct model; zero per-route retries; no configured fallback; direct-LAN callback bypass.
+- [x] Source-only Pipecat model allowlist updated: ONLY `bonsai-local` accepted; `bonsai`, `delegation`, `small`, `large` and other aliases fail closed in offline tests.
+- [ ] **AUTH HOLD:** verify inbound LiteLLM chat authentication, not merely anonymous GET: no `general_settings.master_key` or live `LITELLM_MASTER_KEY` observed; gateway listens on `0.0.0.0:8000`; `LITELLM_MASTER_KEY_PENDING` is not equivalent. Never fabricate or extract real credentials.
+- [x] Read-only Faster-Whisper API contract verified from live OpenAPI and `~/faster-whisper/server.py`: multipart `file`, default model `whisper-1`, optional `language`, JSON `text`; Pipecat's exact default fields covered by mocked test.
+- [x] Read-only Qwen3 VoiceDesign `/v1/audio/speech` static contract: `instructions`→engine `instruction`, WAV PCM16 response, optional voice omitted; isolated adapter and sample-rate lifecycle corrected.
+- [x] Isolated mocks test malformed/oversized WAV, stereo conversion, 48-to-24 kHz sample conversion, invalid text, HTTP errors, redirects disabled and VoiceDesign instruction required.
+- [x] Preserved source SHAs, checked `pip check`, offline regressions, current services, and 44 GiB remaining root space. **35/35 tests pass.** No inference or deployed service changed.
+- [ ] Check auth + optional DB-stored route overrides and create protected 0600 `.env` with an *authorised* local-only client credential or explicitly approved loopback test arrangement; do not copy a provider secret.
+- [ ] Approve one bounded real STT, LLM, and TTS inference test separately. This source-only P0 request does not authorise it.
+- [ ] Before LAN exposure, cap FastAPI Faster-Whisper uploads (current `await file.read()` has no handler size limit); review CORS/browser access, model-management endpoints, identity and WebRTC/HTTPS protection.
+
+**P0 outcome:** Technical model/API compatibility GO; first P1 model inference test **NO-GO pending chat authentication and explicit bounded test approval**. The auditable P0 script runs only GET requests and does not request inference.
 
 ## P1 — Prove one synthetic single-speaker end-to-end reference turn
 

@@ -4,6 +4,10 @@ import os
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+# Audited at 2026-10-25: only this LiteLLM group is exclusively local.
+# Do not add an alias unless its complete fallback/callback chain is audited.
+APPROVED_LLM_MODELS = frozenset({"bonsai-local"})
+
 def local_url(value: str, name: str) -> str:
     parsed = urlsplit(value)
     if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
@@ -46,15 +50,19 @@ class Settings:
         stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:9002/v1"), "STT_BASE_URL")
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
         model = os.getenv("LITELLM_MODEL", "").strip()
-        if not model or len(model) > 128 or any(c in model for c in "\r\n"):
-            raise ValueError("Set LITELLM_MODEL to a verified local-only LiteLLM route")
+        if model not in APPROVED_LLM_MODELS:
+            raise ValueError("LITELLM_MODEL must be explicitly allowlisted as local-only")
         key = os.getenv("LITELLM_API_KEY", "").strip()
         if not key:
-            raise ValueError("LITELLM_API_KEY must be supplied locally (never committed)")
+            raise ValueError("LITELLM_API_KEY must be supplied locally (never committed); authentication mode requires verification")
+        tts_model = os.getenv("TTS_MODEL", "qwen3-vd").strip()
+        tts_instructions = os.getenv("TTS_INSTRUCTIONS", "").strip()
+        if tts_model == "qwen3-vd" and not tts_instructions:
+            raise ValueError("VoiceDesign TTS requires nonempty TTS_INSTRUCTIONS")
         return cls(
             llm, model, key, stt,
             os.getenv("STT_MODEL", "whisper-1").strip(),
-            hub, os.getenv("TTS_MODEL", "qwen3-vd").strip(),
+            hub, tts_model,
             os.getenv("TTS_VOICE", "").strip(),
-            os.getenv("TTS_INSTRUCTIONS", "").strip()
+            tts_instructions
         )
