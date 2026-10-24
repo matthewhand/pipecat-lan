@@ -2,6 +2,13 @@
 from dotenv import load_dotenv
 load_dotenv(override=False)
 
+# Keep transcripts and prompts out of persistent runner logs by default.
+import os
+import sys
+from loguru import logger
+logger.remove()
+logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
+
 from config import Settings
 from hub_tts import HubWavTTSService
 from voice_policy import GuardedVoiceLLMService
@@ -20,6 +27,10 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
 async def bot(runner_args: RunnerArguments):
+    # The runner may add diagnostic sinks after module import; reapply the
+    # privacy-safe default before each voice session starts.
+    logger.remove()
+    logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
     cfg = Settings.from_env()
     transport = SmallWebRTCTransport(
         webrtc_connection=runner_args.webrtc_connection,

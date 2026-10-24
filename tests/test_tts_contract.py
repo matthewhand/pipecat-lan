@@ -29,6 +29,10 @@ class FakeContent:
         self._data = data
     async def read(self, limit):
         return self._data[:limit]
+    async def iter_chunked(self, size):
+        step = min(size, 7)
+        for start in range(0, len(self._data), step):
+            yield self._data[start:start + step]
 
 
 class FakeResponse:
@@ -94,7 +98,15 @@ def test_voice_design_request_and_pcm(monkeypatch):
     assert result[0].sample_rate == 24000
     assert result[0].num_channels == 1
     assert len(result[0].audio) > 0
+    assert svc._settings.given_fields() == {"model": "qwen3-vd", "voice": None, "language": None}
     svc.start_tts_usage_metrics.assert_awaited_once_with("Fictional hello")
+
+
+def test_tts_response_reads_full_chunked_body(monkeypatch):
+    fixture = wav_fixture(rate=24000)
+    result, _, _ = fake_test(monkeypatch, fixture)
+    assert len(result) == 1 and isinstance(result[0], TTSAudioRawFrame)
+    assert len(result[0].audio) == 12
 
 
 def test_stereo_wav_to_pcm(monkeypatch):

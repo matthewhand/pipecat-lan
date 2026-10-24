@@ -16,11 +16,15 @@ LiteLLM accepted the no-auth request, and its effective configuration has no `ge
 
 The first chat probe with a 10-second client timeout expired. A subsequent single bounded request completed in 0.36 seconds; gateway trace shows the successful selected backend above. No more inference requests remain running.
 
-## P2: local browser prototype — partial
+## P2: local WebRTC prototype — synthetic audio verified
 
-Started the Pipecat 1.14.0 SmallWebRTC runner at `127.0.0.1:8186`. `/client/` returns HTTP 200. Process log: `/tmp/pipecat-lan-8186.log`; PID at verification: 3619748. Runner currently has no persistent service manager and stops with its process.
+Started the Pipecat 1.14.0 SmallWebRTC runner at `127.0.0.1:8186`. `/client/` returns HTTP 200. Runner PID at last verification: 3673689; it has no persistent service manager and stops with its process.
 
-The UI has not yet completed microphone/WebRTC negotiation, two consecutive browser turns, interruption, reconnect, or disconnect cleanup. Those require a browser client with microphone access.
+A synthetic WebRTC peer sent two Qwen-generated spoken fixtures through the live Pipecat pipeline in one session. Faster-Whisper recognized both sentences. LiteLLM returned twice through the configured generic `tiny` group. The client received two non-silent assistant speech segments (144 frames above the RMS threshold), then disconnected cleanly. A new WebRTC peer connected afterward and completed one spoken exchange, confirming reconnect.
+
+A barge-in run started the second utterance while the first answer was speaking. The first speech segment was cut off and the pipeline accepted the second turn; the client then disconnected. No TTS WAV rejection occurred after the adapter fix. This validates interruption behavior at the synthetic WebRTC level, not through a physical browser microphone.
+
+The prebuilt browser page and signaling endpoint are available. Physical browser microphone permission, actual speaker playback, mobile touch controls, and phone access remain unverified. The runner now suppresses prompt/transcript debug output after a session begins; startup and connection diagnostics remain visible.
 
 ## Security and access
 
@@ -40,6 +44,6 @@ Stop only the Pipecat runner with `kill 3619748` (or Ctrl-C when run in the fore
 
 ## Verification
 
-- Offline regressions: 67 passed.
+- Offline regressions: 68 passed.
 - `pip check`: no broken requirements.
 - `http://127.0.0.1:8186/client/`: HTTP 200.

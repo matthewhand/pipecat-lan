@@ -52,9 +52,9 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 ## Live status (2026-10-25)
 
-A bounded synthetic audio round-trip now succeeds through Qwen3 VoiceDesign, Faster-Whisper, LiteLLM `tiny`, and back to playable mono PCM16 WAV. Timings and results: [P1 live verification](P1-VOICE-ROUNDTRIP-2026-10-25.md).
+A bounded synthetic audio round-trip succeeds through Qwen3 VoiceDesign, Faster-Whisper, LiteLLM `tiny`, and back to playable mono PCM16 WAV. A live SmallWebRTC client also completed two consecutive synthetic voice turns, interruption, disconnect, and reconnect. Timings and results: [P1/P2 live verification](P1-VOICE-ROUNDTRIP-2026-10-25.md).
 
-The Pipecat SmallWebRTC prototype is running on loopback port 8186; its built-in `/client/` returns 200. Browser microphone turns and LAN/phone access remain unverified. The ignored `.env` uses `local-no-auth` only because the local gateway accepts anonymous chat requests; do not expose the prototype outside loopback without an approved HTTPS/authenticated access path.
+The Pipecat SmallWebRTC prototype is running on loopback port 8186; its built-in `/client/` returns 200. Physical browser microphone use and LAN/phone access remain unverified; synthetic WebRTC audio completed two turns. The ignored `.env` uses `local-no-auth` only because the local gateway accepts anonymous chat requests; do not expose the prototype outside loopback without an approved HTTPS/authenticated access path.
 
 ## Known limits
 
