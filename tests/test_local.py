@@ -1,0 +1,45 @@
+import io
+import os
+import sys
+import wave
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from config import Settings, local_url
+from hub_tts import MAX_WAV_BYTES, wav_to_pcm
+
+@pytest.mark.parametrize("u", [
+    "https://api.openai.com/v1", "http://evil.example/v1",
+    "http://8.8.8.8:443/v1", "http://127.0.0.1:8000/v1?token=x",
+    "http://user:pass@127.0.0.1:8000/v1",
+    "http://0.0.0.0:8000/v1", "http://192.0.0.1:8000/v1",
+    "file:///etc/passwd", "http://169.254.1.1:80/v1",
+])
+def test_no_cloud_urls(u):
+    with pytest.raises(ValueError):
+        local_url(u, "test")
+
+def test_local_only_urls():
+    assert local_url("http://127.0.0.1:8000/v1", "test")
+    assert local_url("http://10.0.0.30:8000/v1", "test")
+
+def test_missing_model_rejected():
+    with patch.dict(os.environ, {"LITELLM_MODEL":"", "LITELLM_API_KEY":"test"}, clear=True):
+        with pytest.raises(ValueError, match="LITELLM_MODEL"):
+            Settings.from_env()
+
+def test_wav_24k_pcm():
+    b = io.BytesIO()
+    with wave.open(b,"wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+        w.writeframes(np.array([0, 100, -200],dtype="<i2").tobytes())
+    assert wav_to_pcm(b.getvalue()) == np.array([0,100,-200],dtype="<i2").tobytes()
+
+def test_wav_reject_garbage_and_oversize():
+    with pytest.raises(ValueError):
+        wav_to_pcm(b"not a wav")
+    with pytest.raises(ValueError):
+        wav_to_pcm(b"RIFF" + b"Z" * MAX_WAV_BYTES)

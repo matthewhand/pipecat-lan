@@ -1,0 +1,68 @@
+"""Self-hosted Pipecat voice agent, no managed transport and no cloud fallbacks."""
+from dotenv import load_dotenv
+load_dotenv(override=False)
+
+from config import Settings
+from hub_tts import HubWavTTSService
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair, LLMUserAggregatorParams,
+)
+from pipecat.runner.types import RunnerArguments
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.openai.stt import OpenAISTTService
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.workers.runner import WorkerRunner
+
+async def bot(runner_args: RunnerArguments):
+    cfg = Settings.from_env()
+    transport = SmallWebRTCTransport(
+        webrtc_connection=runner_args.webrtc_connection,
+        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+    )
+    stt = OpenAISTTService(
+        api_key="local-stt-only", base_url=cfg.stt_url,
+        settings=OpenAISTTService.Settings(model=cfg.stt_model),
+    )
+    llm = OpenAILLMService(
+        api_key=cfg.llm_key, base_url=cfg.llm_url,
+        settings=OpenAILLMService.Settings(
+            model=cfg.llm_model,
+            system_instruction="You are a local voice assistant. Reply briefly in plain spoken language.",
+        ),
+    )
+    tts = HubWavTTSService(
+        base_url=cfg.hub_url, model=cfg.tts_model,
+        voice=cfg.tts_voice, instructions=cfg.tts_instructions,
+    )
+    user, assistant = LLMContextAggregatorPair(
+        LLMContext(),
+        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+    )
+    pipeline = Pipeline([
+        transport.input(), stt, user, llm, tts,
+        transport.output(), assistant
+    ])
+    worker = PipelineWorker(
+        pipeline,
+        name="lan-voice-prototype",
+        params=PipelineParams(audio_out_sample_rate=24000, enable_metrics=True, enable_usage_metrics=False),
+        processor_unusable_policy=ProcessorUnusablePolicy.END,
+    )
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.add_workers(worker)
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        await runner.cancel()
+
+    await runner.run()
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
