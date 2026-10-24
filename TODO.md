@@ -4,6 +4,12 @@
 **Goal:** a proven, locally hosted single-speaker voice reference architecture, followed by switchable STT engines, a secured LAN WebUI, diarization and Unreal integrations.
 **Execution policy:** no ACPX, no paid inference, cloud providers may be selected only by the locally hosted LiteLLM gateway, no unsolicited GitHub pushes or merges, and no changes to unrelated containers. A checked item means **verified**, not just code written.
 
+## Latest execution update (2026-10-25 AEDT)
+
+The 2026-10-25 user instruction supersedes earlier source-only/billing holds: paid inference through the unchanged local LiteLLM gateway is approved, using generic model group `tiny`. A bounded synthetic Qwen3 → Faster-Whisper → LiteLLM → Qwen3 spoken-WAV round-trip **passed**; evidence and timings are in [P1-VOICE-ROUNDTRIP-2026-10-25.md](P1-VOICE-ROUNDTRIP-2026-10-25.md).
+
+P2 is **in progress**: the isolated Pipecat runner is live on loopback `127.0.0.1:8186`, and `/client/` returns 200. Real browser microphone/WebRTC turns, interruption, and reconnect are not yet verified. P3 phone access is **pending** because automatic review rejected persistent Tailscale Serve exposure; obtain explicit authorization before retrying. No shared service was changed.
+
 ## Status dashboard (live verified 2026-10-25)
 
 | Component | Port | Status | Evidence / caveat |
