@@ -1,5 +1,14 @@
 # Pipecat LAN on Ubuntu-Max — Forward TODO
 
+## Provisional branding decision — 2026-10-25
+
+- [x] Owner selected **Elenxis Parlumen** as the **provisional** product name (philosophical root: Socratic *elenxis*).
+- [x] Record the [final trade-mark, domain and implementation approval checklist](BRAND-CLEARANCE.md).
+- [ ] **Brand implementation hold:** do not rename or alter files, repositories, Docker/container/service names, the deployed Pipecat UI, domains, ports or other systems without a new explicit owner approval.
+- [ ] Complete formal Australian/international trade-mark and registrar-level domain clearance before public adoption.
+- [ ] Continue normal Pipecat engineering under existing technical names; this choice makes **no** inference, deployment or branding-change authorisation.
+
+
 **Updated:** 2026-10-25 (AEDT)
 **Goal:** a proven, locally hosted single-speaker voice reference architecture, followed by switchable STT engines, a secured LAN WebUI, diarization and Unreal integrations.
 **Execution policy:** no ACPX, no paid inference, cloud providers may be selected only by the locally hosted LiteLLM gateway, no unsolicited GitHub pushes or merges, and no changes to unrelated containers. A checked item means **verified**, not just code written.
