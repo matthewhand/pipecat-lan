@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
-from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame
+from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame, TTSStartedFrame
 import hub_tts
 from hub_tts import HubWavTTSService
 
@@ -40,9 +40,11 @@ class FakeResponse:
         self.content = FakeContent(data)
         self.content_length = len(data) if content_length is None else content_length
         self.status = status
+        self.closed = False
     async def __aenter__(self):
         return self
     async def __aexit__(self, *_):
+        self.closed = True
         return False
 
 
@@ -93,11 +95,12 @@ def test_voice_design_request_and_pcm(monkeypatch):
     }
     assert call["post"]["allow_redirects"] is False
     assert call["session_args"]["trust_env"] is False
-    assert len(result) == 1
-    assert isinstance(result[0], TTSAudioRawFrame)
-    assert result[0].sample_rate == 24000
-    assert result[0].num_channels == 1
-    assert len(result[0].audio) > 0
+    assert len(result) == 2
+    assert isinstance(result[0], TTSStartedFrame)
+    assert isinstance(result[1], TTSAudioRawFrame)
+    assert result[1].sample_rate == 24000
+    assert result[1].num_channels == 1
+    assert len(result[1].audio) > 0
     assert svc._settings.given_fields() == {"model": "qwen3-vd", "voice": None, "language": None}
     svc.start_tts_usage_metrics.assert_awaited_once_with("Fictional hello")
 
@@ -105,19 +108,19 @@ def test_voice_design_request_and_pcm(monkeypatch):
 def test_tts_response_reads_full_chunked_body(monkeypatch):
     fixture = wav_fixture(rate=24000)
     result, _, _ = fake_test(monkeypatch, fixture)
-    assert len(result) == 1 and isinstance(result[0], TTSAudioRawFrame)
-    assert len(result[0].audio) == 12
+    assert len(result) == 2 and isinstance(result[1], TTSAudioRawFrame)
+    assert len(result[1].audio) == 12
 
 
 def test_stereo_wav_to_pcm(monkeypatch):
     result, _, _ = fake_test(monkeypatch, wav_fixture(rate=24000, channels=2))
-    assert len(result)==1 and isinstance(result[0],TTSAudioRawFrame)
-    assert result[0].sample_rate==24000 and result[0].num_channels==1
+    assert len(result)==2 and isinstance(result[1],TTSAudioRawFrame)
+    assert result[1].sample_rate==24000 and result[1].num_channels==1
 
 
 def test_optional_voice_field(monkeypatch):
     result, call, _= fake_test(monkeypatch, wav_fixture(rate=24000),voice="nondefault")
-    assert len(result)==1
+    assert len(result)==2
     assert call["post"]["json"]["voice"]=="nondefault"
 
 
@@ -152,3 +155,78 @@ def test_overlong_text_not_sent(monkeypatch):
     result, record, _ = fake_test(monkeypatch,b"",text="x"*2001)
     assert len(result)==1 and isinstance(result[0],ErrorFrame)
     assert "post_url" not in record
+
+
+def test_empty_wav_is_an_explicit_error(monkeypatch):
+    data = io.BytesIO()
+    with wave.open(data, "wb") as w:
+        w.setframerate(24000)
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.writeframes(b"")
+    frames, _, _ = fake_test(monkeypatch, data.getvalue())
+    assert len(frames) == 1 and isinstance(frames[0], ErrorFrame)
+
+
+def test_buffered_audio_does_not_open_context_before_wav_is_ready(monkeypatch):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        class DelayedContent(FakeContent):
+            async def iter_chunked(self, size):
+                entered.set()
+                await release.wait()
+                async for chunk in super().iter_chunked(size):
+                    yield chunk
+        fixture = wav_fixture(rate=24000)
+        response = FakeResponse(fixture)
+        response.content = DelayedContent(fixture)
+        monkeypatch.setattr(hub_tts.aiohttp, "ClientSession",
+                            lambda **kwargs: FakeSession(response, {}, **kwargs))
+        svc = HubWavTTSService(base_url="http://127.0.0.1:18081/v1",
+                              model="qwen3-vd", voice="", instructions="A gentle narrator")
+        context_id = "delayed-fictional-turn"
+        await svc._start_audio_context(context_id)
+        async def collect():
+            return [frame async for frame in svc.run_tts("Fictional hello", context_id)]
+        task = asyncio.create_task(collect())
+        await asyncio.wait_for(entered.wait(), 2)
+        opened_before_audio = svc.audio_context_available(context_id)
+        release.set()
+        frames = await asyncio.wait_for(task, 2)
+        assert not opened_before_audio
+        assert svc.audio_context_available(context_id)
+        assert isinstance(frames[0], TTSStartedFrame)
+        assert frames[0].context_id == context_id
+        assert any(isinstance(frame, TTSAudioRawFrame) for frame in frames)
+    asyncio.run(scenario())
+
+
+def test_truncated_wav_is_an_explicit_error(monkeypatch):
+    result, _, _ = fake_test(monkeypatch, wav_fixture(rate=24000)[:-2])
+    assert len(result) == 1 and isinstance(result[0], ErrorFrame)
+
+
+def test_cancel_during_buffered_synthesis_does_not_create_late_audio(monkeypatch):
+    async def scenario():
+        entered = asyncio.Event()
+        class WaitingContent:
+            async def iter_chunked(self, size):
+                entered.set()
+                await asyncio.Event().wait()
+                yield b"unreachable"
+        response = FakeResponse(b"")
+        response.content = WaitingContent()
+        monkeypatch.setattr(hub_tts.aiohttp, "ClientSession",
+                            lambda **kwargs: FakeSession(response, {}, **kwargs))
+        svc = HubWavTTSService(base_url="http://127.0.0.1:18081/v1",
+                              model="qwen3-vd", voice="", instructions="A gentle narrator")
+        async def collect():
+            return [frame async for frame in svc.run_tts("Fictional hello", "cancelled-turn")]
+        task = asyncio.create_task(collect())
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not svc.audio_context_available("cancelled-turn")
+        assert response.closed
+    asyncio.run(scenario())

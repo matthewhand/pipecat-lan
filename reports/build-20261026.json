@@ -1,0 +1,21 @@
+{
+  "captured_utc": "2026-10-26T09:24:19.898170+00:00",
+  "image_id": "sha256:02891913fdfcd4e2bc07c348062b3b54c6e516a07d37cfa059ae5c284db3165c",
+  "container_started_utc": "2026-10-26T09:21:09.093217454Z",
+  "health": "healthy",
+  "network_mode": "host",
+  "restart_policy": "unless-stopped",
+  "source_sha256": {
+    "bot.py": "9e73ce431762b229f38afe409094d8ae29ec63a48d9f0ed1910f078180e74c94",
+    "hub_tts.py": "9f036f8030c30f3b5f4abdd1a10ad69267354d3472957647783b3790a555b4fd",
+    "config.py": "8bac48ed7ba5f62f85ee43a7883f4ae08a967eeed7ebe937545869d66c077b81",
+    "voice_policy.py": "f39b4183caad3f6fd2ba939df4aa340b6e7d74c685081190adacb128559cfdfc",
+    "voice_telemetry.py": "40e76fb9224599ec4fd3aab60e3d04d0cad81679eec3789b8aa394cbbccb7b9a"
+  },
+  "loaded_source_matches": true,
+  "stt_health": {
+    "ok": true,
+    "model": "small",
+    "device": "cpu"
+  }
+}

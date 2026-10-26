@@ -42,8 +42,7 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 - The OpenAI SDK makes **zero** automatic retries; visible 429s open a per-process
   cooldown (default 60s). LiteLLM's independent router retries/fallbacks still
   need separate operational approval and cost assurances.
-- See [P0.5 audit](P0.5-AUDIT-2026-10-25.md). First inference is **NO-GO** until
-  all reachable `tiny`/fallback billing and gateway authentication gates clear.
+- See [P0.5 audit](P0.5-AUDIT-2026-10-25.md). The owner subsequently approved paid inference through tiny; the group can route recognized speech to cloud providers.
 - Offline regression: `.venv/bin/python -m pytest -q tests`; read-only metadata:
   `.venv/bin/python p0_preflight.py`. Neither requests inference.
 
@@ -59,11 +58,13 @@ docker compose -f compose.yaml -f compose.ubuntu-max.yaml logs -f pipecat
 
 The Ubuntu-Max override uses host networking, so there is no Docker `ports:` mapping; Pipecat binds directly to `10.0.0.30:8186`. Host mode preserves loopback model-service access and LAN-routable WebRTC ICE. The generic base Compose file maps only the UI/API TCP port to loopback.
 
-## Live status (2026-10-25)
+## Live status (2026-10-26)
 
-The bounded synthetic audio round-trip and earlier two-turn SmallWebRTC test passed. The Compose runner is reachable from Ubuntu-GTX and Ubuntu-Max. Its latest synthetic retest returned audio but detected only one speech bout, so two-turn acceptance after migration remains open. See [current status](TODO-CURRENT-STATUS.md), [operations and log review](OPS-2026-10-25.md), and [P1/P2 live verification](P1-VOICE-ROUNDTRIP-2026-10-25.md).
+The buffered TTS lifecycle is fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. All 72 offline tests pass, and runtime source hashes match the deployed container.
 
-The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve has no active configuration; enabling it requires owner sign-in. Phone browser microphone access still needs HTTPS or a browser secure context.
+See [current status](TODO-CURRENT-STATUS.md), [final validation and model/timing evidence](VALIDATION-2026-10-26.md), and [operations](OPS-2026-10-25.md).
+
+The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve is still disabled pending owner sign-in. Physical browser/phone microphone acceptance remains untested.
 
 ## Known limits
 

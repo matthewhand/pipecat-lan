@@ -1,0 +1,7 @@
+{
+  "origin": "synthetic Qwen3 VoiceDesign fixtures; no private recording",
+  "sha256": {
+    "pipecat-fixture.wav": "68c22adeeec48c87fb4391d2f2f034cb08f042885f4578d2065494c90f5fe7e8",
+    "pipecat-fixture2.wav": "4847e7012e7ef79ab0d1909cfc69870afdb49be81d4d14135bcc088c92de3722"
+  }
+}

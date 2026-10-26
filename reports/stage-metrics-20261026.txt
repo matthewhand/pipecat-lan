@@ -1,0 +1,29 @@
+2026-10-26 09:21:36.710 | INFO     | __main__:bot:36 - voice_session vad=silero stt_alias=whisper-1 llm_group=tiny tts_model=qwen3-vd
+2026-10-26 09:21:39.557 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=OpenAISTTService#0 model=whisper-1 metric=ProcessingMetricsData seconds=0.874
+2026-10-26 09:21:39.557 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=OpenAISTTService#0 model=whisper-1 metric=TTFBMetricsData seconds=1.075
+2026-10-26 09:21:40.806 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#0 model=tiny metric=TTFBMetricsData seconds=1.247
+2026-10-26 09:21:40.806 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#0 model=tiny metric=TTFATMetricsData seconds=1.247
+2026-10-26 09:21:41.135 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#0 model=tiny metric=ProcessingMetricsData seconds=1.577
+2026-10-26 09:21:41.387 | INFO     | hub_tts:run_tts:102 - voice_tts model=qwen3-vd context=98980693-f4da-4f30-a364-5e8d343b6497 text_chars=11 wav_bytes=42284 audio_ms=880 elapsed_ms=422
+2026-10-26 09:21:41.388 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=HubWavTTSService#0 model=qwen3-vd metric=ProcessingMetricsData seconds=0.423
+2026-10-26 09:21:41.959 | INFO     | hub_tts:run_tts:102 - voice_tts model=qwen3-vd context=98980693-f4da-4f30-a364-5e8d343b6497 text_chars=21 wav_bytes=61484 audio_ms=1280 elapsed_ms=571
+2026-10-26 09:21:41.959 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=HubWavTTSService#0 model=qwen3-vd metric=ProcessingMetricsData seconds=0.571
+2026-10-26 09:21:48.983 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=OpenAISTTService#0 model=whisper-1 metric=ProcessingMetricsData seconds=0.860
+2026-10-26 09:21:48.983 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=OpenAISTTService#0 model=whisper-1 metric=TTFBMetricsData seconds=1.061
+2026-10-26 09:21:49.795 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#0 model=tiny metric=TTFBMetricsData seconds=0.810
+2026-10-26 09:21:49.795 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#0 model=tiny metric=TTFATMetricsData seconds=0.810
+2026-10-26 09:21:50.117 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#0 model=tiny metric=ProcessingMetricsData seconds=1.132
+2026-10-26 09:21:50.374 | INFO     | hub_tts:run_tts:102 - voice_tts model=qwen3-vd context=ff389596-a8d8-4325-a727-fb99b5b89c13 text_chars=12 wav_bytes=42284 audio_ms=880 elapsed_ms=424
+2026-10-26 09:21:50.375 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=HubWavTTSService#0 model=qwen3-vd metric=ProcessingMetricsData seconds=0.424
+2026-10-26 09:21:50.927 | INFO     | hub_tts:run_tts:102 - voice_tts model=qwen3-vd context=ff389596-a8d8-4325-a727-fb99b5b89c13 text_chars=26 wav_bytes=57644 audio_ms=1200 elapsed_ms=552
+2026-10-26 09:21:50.927 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=HubWavTTSService#0 model=qwen3-vd metric=ProcessingMetricsData seconds=0.552
+2026-10-26 09:21:59.970 | INFO     | __main__:bot:36 - voice_session vad=silero stt_alias=whisper-1 llm_group=tiny tts_model=qwen3-vd
+2026-10-26 09:22:02.627 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=OpenAISTTService#1 model=whisper-1 metric=ProcessingMetricsData seconds=0.787
+2026-10-26 09:22:02.627 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=OpenAISTTService#1 model=whisper-1 metric=TTFBMetricsData seconds=0.988
+2026-10-26 09:22:06.905 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#1 model=tiny metric=TTFBMetricsData seconds=4.276
+2026-10-26 09:22:06.905 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#1 model=tiny metric=TTFATMetricsData seconds=4.277
+2026-10-26 09:22:07.015 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=GuardedVoiceLLMService#1 model=tiny metric=ProcessingMetricsData seconds=4.387
+2026-10-26 09:22:07.363 | INFO     | hub_tts:run_tts:102 - voice_tts model=qwen3-vd context=ea64f396-cf4f-4b79-9e99-c3ce08b4ecc5 text_chars=11 wav_bytes=38444 audio_ms=800 elapsed_ms=406
+2026-10-26 09:22:07.364 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=HubWavTTSService#1 model=qwen3-vd metric=ProcessingMetricsData seconds=0.406
+2026-10-26 09:22:08.756 | INFO     | hub_tts:run_tts:102 - voice_tts model=qwen3-vd context=ea64f396-cf4f-4b79-9e99-c3ce08b4ecc5 text_chars=58 wav_bytes=176684 audio_ms=3680 elapsed_ms=1392
+2026-10-26 09:22:08.756 | INFO     | voice_telemetry:process_frame:29 - voice_metric processor=HubWavTTSService#1 model=qwen3-vd metric=ProcessingMetricsData seconds=1.392

@@ -12,6 +12,7 @@ logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
 from config import Settings
 from hub_tts import HubWavTTSService
 from voice_policy import GuardedVoiceLLMService
+from voice_telemetry import VoiceTimingLogger
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
@@ -32,6 +33,8 @@ async def bot(runner_args: RunnerArguments):
     logger.remove()
     logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
     cfg = Settings.from_env()
+    logger.info("voice_session vad=silero stt_alias={} llm_group={} tts_model={}",
+                cfg.stt_model, cfg.llm_model, cfg.tts_model)
     transport = SmallWebRTCTransport(
         webrtc_connection=runner_args.webrtc_connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
@@ -64,7 +67,7 @@ async def bot(runner_args: RunnerArguments):
         user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
     )
     pipeline = Pipeline([
-        transport.input(), stt, user, llm, tts,
+        transport.input(), stt, user, llm, tts, VoiceTimingLogger(),
         transport.output(), assistant
     ])
     worker = PipelineWorker(

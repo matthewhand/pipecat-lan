@@ -1,0 +1,38 @@
+{
+  "server": "http://10.0.0.30:8186",
+  "status": "passed",
+  "initial": {
+    "peer": "connected",
+    "data_channel": "open",
+    "turns": [
+      {
+        "turn": 1,
+        "input_s": 1.6,
+        "speech_frames": 127,
+        "first_audio_after_input_s": 2.622,
+        "turn_elapsed_s": 9.862
+      },
+      {
+        "turn": 2,
+        "input_s": 1.84,
+        "speech_frames": 77,
+        "first_audio_after_input_s": 2.521,
+        "turn_elapsed_s": 8.66
+      }
+    ]
+  },
+  "reconnected": {
+    "peer": "connected",
+    "data_channel": "open",
+    "turns": [
+      {
+        "turn": 1,
+        "input_s": 1.6,
+        "speech_frames": 164,
+        "first_audio_after_input_s": 2.361,
+        "turn_elapsed_s": 10.576
+      }
+    ]
+  },
+  "elapsed_s": 39.497
+}

@@ -1,0 +1,35 @@
+[
+  {
+    "timestamp": "2026-10-26T09:21:41.142407+00:00",
+    "requested": "tiny",
+    "model": "gemini-3.5-flash-lite",
+    "custom_llm_provider": "gemini",
+    "usage": {
+      "prompt_tokens": 41,
+      "completion_tokens": 10,
+      "total_tokens": 51
+    }
+  },
+  {
+    "timestamp": "2026-10-26T09:21:50.122404+00:00",
+    "requested": "tiny",
+    "model": "gemini-3.5-flash-lite",
+    "custom_llm_provider": "gemini",
+    "usage": {
+      "prompt_tokens": 60,
+      "completion_tokens": 10,
+      "total_tokens": 70
+    }
+  },
+  {
+    "timestamp": "2026-10-26T09:22:07.019117+00:00",
+    "requested": "tiny",
+    "model": "gemini-3.1-flash-lite",
+    "custom_llm_provider": "gemini",
+    "usage": {
+      "prompt_tokens": 41,
+      "completion_tokens": 15,
+      "total_tokens": 56
+    }
+  }
+]
