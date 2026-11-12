@@ -1,0 +1,50 @@
+services:
+  pipecat:
+    image: pipecat-lan:busy-retry-20261103
+    pull_policy: never
+    network_mode: host
+    env_file: .env
+    environment:
+      LITELLM_BASE_URL: ${PIPECAT_CANARY_LLM_URL:-http://127.0.0.1:8000/v1}
+      LITELLM_MODEL: tiny
+      LITELLM_API_KEY: ${PIPECAT_CANARY_API_KEY:-${LITELLM_API_KEY}}
+      STT_BASE_URL: http://127.0.0.1:9002/v1
+      TTS_HUB_BASE_URL: http://127.0.0.1:18081/v1
+      LLM_BUSY_WAIT_SECONDS: "${PIPECAT_CANARY_BUSY_WAIT:-2}"
+      LLM_TURN_TIMEOUT_SECONDS: "${PIPECAT_CANARY_TURN_TIMEOUT:-12}"
+      LLM_MAX_REPLY_TOKENS: "${PIPECAT_CANARY_REPLY_TOKENS:-96}"
+    command: ["-t", "webrtc", "--host", "127.0.0.1", "--port", "8188"]
+    volumes:
+      - ./bot.py:/app/bot.py:ro
+      - ./config.py:/app/config.py:ro
+      - ./voice_policy.py:/app/voice_policy.py:ro
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options: {max-size: "5m", max-file: "2"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8188/status', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+
+  local-gateway:
+    profiles: [local-model]
+    image: pipecat-tiny-gateway:local
+    pull_policy: never
+    network_mode: host
+    entrypoint: ["/app/.venv/bin/litellm"]
+    command: ["--config", "/tiny-canary.yaml", "--host", "127.0.0.1", "--port", "8196"]
+    environment:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LITELLM_TELEMETRY: "False"
+    volumes:
+      - ./deploy/tiny-canary-litellm.yaml:/tiny-canary.yaml:ro
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options: {max-size: "5m", max-file: "2"}

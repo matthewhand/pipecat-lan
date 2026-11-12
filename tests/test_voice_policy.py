@@ -21,10 +21,10 @@ def context_for(*messages):
     return LLMContext(messages=list(messages))
 
 
-def make_service():
+def make_service(**limits):
     return GuardedVoiceLLMService(
         api_key="fictional-not-real", base_url="http://127.0.0.1:8000/v1",
-        context_tokens=8192, reply_tokens=512,
+        context_tokens=8192, reply_tokens=512, **limits,
         settings=GuardedVoiceLLMService.Settings(
             model="tiny", system_instruction="Be concise.",
             max_completion_tokens=512,
@@ -166,11 +166,11 @@ def test_busy_wait_times_out_without_calling_model_or_unlocking_owner():
     async def perform():
         vp._TURN_LOCK=asyncio.Lock()
         await vp._TURN_LOCK.acquire()
-        service=make_service()
+        service=make_service(busy_wait_seconds=.01)
         service.push_error=AsyncMock()
         backend=AsyncMock()
         try:
-            with patch.object(vp,'BUSY_WAIT_SECONDS',.01), patch.object(OpenAILLMService,'_process_context',backend):
+            with patch.object(OpenAILLMService,'_process_context',backend):
                 await service._process_context(context_for({'role':'user','content':'followup'}))
             backend.assert_not_awaited()
             assert 'stayed busy' in service.push_error.await_args.kwargs['error_msg']
@@ -202,10 +202,10 @@ def test_only_one_waiting_followup_and_cancel_cleans_capacity():
 def test_stuck_generation_has_deadline_and_releases_slot():
     async def perform():
         vp._TURN_LOCK=asyncio.Lock()
-        service=make_service()
+        service=make_service(turn_timeout_seconds=.01)
         service.push_error=AsyncMock()
         async def stuck(self,context):await asyncio.Event().wait()
-        with patch.object(vp,'TURN_TIMEOUT_SECONDS',.01), patch.object(OpenAILLMService,'_process_context',stuck):
+        with patch.object(OpenAILLMService,'_process_context',stuck):
             await service._process_context(context_for({'role':'user','content':'first'}))
         assert not vp._TURN_LOCK.locked()
         assert 'timed out' in service.push_error.await_args.kwargs['error_msg']
@@ -278,6 +278,10 @@ def test_rejects_unsupported_content_without_firing_model():
     ("LLM_MAX_REPLY_TOKENS","513"),
     ("LLM_429_COOLDOWN_SECONDS","5"),
     ("LLM_429_COOLDOWN_SECONDS","-1"),
+    ("LLM_BUSY_WAIT_SECONDS","0"),
+    ("LLM_BUSY_WAIT_SECONDS","16"),
+    ("LLM_TURN_TIMEOUT_SECONDS","2"),
+    ("LLM_TURN_TIMEOUT_SECONDS","61"),
 ])
 def test_invalid_env_guard_values(key,value):
     base={"LITELLM_API_KEY":"fictional","TTS_INSTRUCTIONS":"A narrator",key:value}
@@ -293,3 +297,5 @@ def test_configured_context_and_reply_limits():
     assert cfg.llm_context_tokens==8192
     assert cfg.llm_reply_tokens==512
     assert cfg.llm_429_cooldown_seconds==60
+    assert cfg.llm_busy_wait_seconds == 15
+    assert cfg.llm_turn_timeout_seconds == 60

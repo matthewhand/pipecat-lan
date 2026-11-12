@@ -65,6 +65,8 @@ class Settings:
     llm_context_tokens: int
     llm_reply_tokens: int
     llm_429_cooldown_seconds: int
+    llm_busy_wait_seconds: int
+    llm_turn_timeout_seconds: int
 
     @classmethod
     def from_env(cls):
@@ -82,6 +84,8 @@ class Settings:
         context_tokens = bounded_int("LLM_CONTEXT_TOKENS", 8192, minimum=2048, maximum=8192)
         reply_tokens = bounded_int("LLM_MAX_REPLY_TOKENS", 512, minimum=32, maximum=512)
         cooldown = bounded_int("LLM_429_COOLDOWN_SECONDS", 60, minimum=30, maximum=300)
+        busy_wait = bounded_int("LLM_BUSY_WAIT_SECONDS", 15, minimum=1, maximum=15)
+        turn_timeout = bounded_int("LLM_TURN_TIMEOUT_SECONDS", 60, minimum=3, maximum=60)
         if reply_tokens + 1024 >= context_tokens:
             raise ValueError("Voice LLM context too small for output and safety reserves")
         return cls(
@@ -90,5 +94,5 @@ class Settings:
             hub, tts_model,
             os.getenv("TTS_VOICE", "").strip(),
             tts_instructions,
-            context_tokens, reply_tokens, cooldown,
+            context_tokens, reply_tokens, cooldown, busy_wait, turn_timeout,
         )

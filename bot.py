@@ -48,6 +48,8 @@ async def bot(runner_args: RunnerArguments):
         context_tokens=cfg.llm_context_tokens,
         reply_tokens=cfg.llm_reply_tokens,
         cooldown_seconds=cfg.llm_429_cooldown_seconds,
+        busy_wait_seconds=cfg.llm_busy_wait_seconds,
+        turn_timeout_seconds=cfg.llm_turn_timeout_seconds,
         settings=GuardedVoiceLLMService.Settings(
             model=cfg.llm_model,
             system_instruction=(

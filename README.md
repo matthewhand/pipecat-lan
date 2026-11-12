@@ -115,3 +115,35 @@ Nothing in this repo changes for the integration; the bot keeps the hosted
 endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
 avatar session will contend.
+
+
+## Tiny latency canary on Ubuntu-Max
+
+The canary runs from this checkout as Compose project `pipecat-tiny-canary`.
+Its loopback WebRTC endpoint is `127.0.0.1:8188`. Both variants share the
+Whisper and Qwen3 TTS services. Canary defaults are a 2-second LLM queue
+limit, a 12-second admitted LLM deadline and a 96-token reply cap. Queue
+time is logged separately.
+
+```sh
+# Baseline through the existing LiteLLM tiny group (can incur provider charges).
+docker compose -p pipecat-tiny-canary -f compose.tiny-canary.yaml up -d --wait pipecat
+
+# Local candidate. Reuse the installed gateway image and existing local model.
+docker image tag "$(docker inspect -f '{{.Image}}' litellm)" pipecat-tiny-gateway:local
+PIPECAT_CANARY_LLM_URL=http://127.0.0.1:8196/v1 PIPECAT_CANARY_API_KEY=canary-local-only \
+  docker compose -p pipecat-tiny-canary -f compose.tiny-canary.yaml --profile local-model up -d --wait
+
+# Remove both canary containers after development.
+docker compose -p pipecat-tiny-canary -f compose.tiny-canary.yaml --profile local-model down
+```
+
+The isolated gateway on `127.0.0.1:8196` maps `tiny` to the existing local
+`qwen38-27b` backend with zero retries and no fallback. Supply PCM16 mono
+fixtures to `scripts/webrtc_acceptance.py` with `--url http://127.0.0.1:8188`
+and `--reconnect`. Keep the same fixtures and limits for both routes.
+
+On 13 November 2026 (AEDT), the local route passed two sequential turns and
+one after reconnect. First audio after input was 3.442, 5.401 and 3.161 seconds.
+The first shared-route turn hit the 12-second LLM deadline before first token
+with effectively zero Pipecat queue wait. This is a small synthetic sample.

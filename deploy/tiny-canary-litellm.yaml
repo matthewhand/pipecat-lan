@@ -1,0 +1,16 @@
+model_list:
+  - model_name: tiny
+    litellm_params:
+      model: openai/qwen38-27b
+      api_base: http://127.0.0.1:19889/v1
+      api_key: canary-local-only
+      extra_body:
+        chat_template_kwargs:
+          enable_thinking: false
+      timeout: 12
+      num_retries: 0
+router_settings:
+  num_retries: 0
+  fallbacks: []
+litellm_settings:
+  telemetry: false

@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from loguru import logger
 from openai import APIStatusError
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.utils.types import NOT_GIVEN
@@ -143,14 +144,21 @@ class GuardedVoiceLLMService(OpenAILLMService):
     """Streaming LiteLLM client: one in-flight request, zero SDK retries."""
 
     def __init__(self, *, context_tokens: int = CONTEXT_WINDOW_TOKENS,
-                 reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60, **kwargs):
+                 reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60,
+                 busy_wait_seconds: float = BUSY_WAIT_SECONDS,
+                 turn_timeout_seconds: float = TURN_TIMEOUT_SECONDS, **kwargs):
         if not (2048 <= context_tokens <= CONTEXT_WINDOW_TOKENS and
                 32 <= reply_tokens <= REPLY_TOKENS and
                 30 <= cooldown_seconds <= 300):
             raise ValueError("Invalid voice LLM safety limits")
+        if not (0 < busy_wait_seconds <= BUSY_WAIT_SECONDS and
+                0 < turn_timeout_seconds <= TURN_TIMEOUT_SECONDS):
+            raise ValueError("Invalid voice LLM timing limits")
         self._context_tokens = context_tokens
         self._reply_tokens = reply_tokens
         self._cooldown_seconds = cooldown_seconds
+        self._busy_wait_seconds = busy_wait_seconds
+        self._turn_timeout_seconds = turn_timeout_seconds
         super().__init__(retry_on_timeout=False, **kwargs)
         # OpenAI Python SDK normally retries failed requests twice by default.
         # Pipecat must not amplify provider/LiteLLM 429s.
@@ -164,6 +172,7 @@ class GuardedVoiceLLMService(OpenAILLMService):
 
     async def _process_context(self, context: LLMContext):
         global _blocked_until, _waiting_turns
+        queued_at = time.monotonic()
         if time.monotonic() < _blocked_until:
             return await self._reject("Voice LLM is cooling down after rate limiting")
         if _TURN_LOCK.locked():
@@ -171,9 +180,11 @@ class GuardedVoiceLLMService(OpenAILLMService):
                 return await self._reject("A voice follow-up is already waiting; please try again shortly")
             _waiting_turns += 1
             try:
-                await asyncio.wait_for(_TURN_LOCK.acquire(), timeout=BUSY_WAIT_SECONDS)
+                await asyncio.wait_for(_TURN_LOCK.acquire(), timeout=self._busy_wait_seconds)
             except TimeoutError:
-                return await self._reject("Voice pipeline stayed busy for 15 seconds; please try again")
+                logger.info("voice_llm_queue processor={} outcome=timeout seconds={:.3f}",
+                            self.name, time.monotonic() - queued_at)
+                return await self._reject(f"Voice pipeline stayed busy for {self._busy_wait_seconds:g} seconds; please try again")
             finally:
                 _waiting_turns -= 1
         else:
@@ -190,7 +201,9 @@ class GuardedVoiceLLMService(OpenAILLMService):
                 return await self._reject("Voice conversation exceeded bounded context or contains unsupported content")
             try:
                 # Pipecat 1.14.0 consumes incremental OpenAI streaming chunks.
-                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                logger.info("voice_llm_queue processor={} outcome=admitted seconds={:.3f}",
+                            self.name, time.monotonic() - queued_at)
+                async with asyncio.timeout(self._turn_timeout_seconds):
                     await super()._process_context(context)
             except TimeoutError:
                 return await self._reject("Voice response timed out; the pipeline is ready for another turn")
