@@ -24,10 +24,13 @@ TOKENIZER_SAFETY_TOKENS = 512
 PER_MESSAGE_OVERHEAD_TOKENS = 64
 MAX_HISTORY_MESSAGES = 96
 MAX_RETRY_AFTER_SECONDS = 120
+BUSY_WAIT_SECONDS = 15.0
+TURN_TIMEOUT_SECONDS = 60.0
 
-# Shared across instances on the same Pipecat process/event loop; never queue
-# additional simultaneous LLM generations or retry 429s from this client.
+# Shared across instances on the same process/event loop. Keep one generation
+# and at most one waiting follow-up; never replay a stream or retry a 429.
 _TURN_LOCK = asyncio.Lock()
+_waiting_turns = 0
 _blocked_until = 0.0
 
 
@@ -160,12 +163,22 @@ class GuardedVoiceLLMService(OpenAILLMService):
         await self.push_error(error_msg=description, category=ErrorCategory.APPLICATION)
 
     async def _process_context(self, context: LLMContext):
-        global _blocked_until
+        global _blocked_until, _waiting_turns
         if time.monotonic() < _blocked_until:
             return await self._reject("Voice LLM is cooling down after rate limiting")
         if _TURN_LOCK.locked():
-            return await self._reject("Another voice turn is already running")
-        async with _TURN_LOCK:
+            if _waiting_turns:
+                return await self._reject("A voice follow-up is already waiting; please try again shortly")
+            _waiting_turns += 1
+            try:
+                await asyncio.wait_for(_TURN_LOCK.acquire(), timeout=BUSY_WAIT_SECONDS)
+            except TimeoutError:
+                return await self._reject("Voice pipeline stayed busy for 15 seconds; please try again")
+            finally:
+                _waiting_turns -= 1
+        else:
+            await _TURN_LOCK.acquire()
+        try:
             if time.monotonic() < _blocked_until:
                 return await self._reject("Voice LLM is cooling down after rate limiting")
             try:
@@ -177,7 +190,10 @@ class GuardedVoiceLLMService(OpenAILLMService):
                 return await self._reject("Voice conversation exceeded bounded context or contains unsupported content")
             try:
                 # Pipecat 1.14.0 consumes incremental OpenAI streaming chunks.
-                await super()._process_context(context)
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    await super()._process_context(context)
+            except TimeoutError:
+                return await self._reject("Voice response timed out; the pipeline is ready for another turn")
             except APIStatusError as exc:
                 if exc.status_code == 429:
                     _blocked_until = max(
@@ -186,3 +202,5 @@ class GuardedVoiceLLMService(OpenAILLMService):
                     )
                     return await self._reject("Voice LLM rate-limited; cooldown active")
                 raise
+        finally:
+            _TURN_LOCK.release()

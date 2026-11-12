@@ -130,26 +130,133 @@ def test_rate_limit_one_call_then_circuit_breaker():
     asyncio.run(perform())
 
 
-def test_no_second_concurrent_llm_turn():
+def test_busy_followup_waits_then_runs_once_without_overlap():
     async def perform():
         vp._blocked_until=0.0
+        vp._TURN_LOCK=asyncio.Lock()
         started=asyncio.Event()
         release=asyncio.Event()
+        calls=[]
         async def slow(self,context):
-            started.set()
-            await release.wait()
+            calls.append(self)
+            if len(calls)==1:
+                started.set()
+                await release.wait()
         first=make_service()
         second=make_service()
         second.push_error=AsyncMock()
         with patch.object(OpenAILLMService,"_process_context",slow):
             task=asyncio.create_task(first._process_context(context_for({"role":"user","content":"first"})))
             await asyncio.wait_for(started.wait(),timeout=1)
-            await second._process_context(context_for({"role":"user","content":"second"}))
-            assert second.push_error.await_count==1
-            assert "already running" in second.push_error.await_args.kwargs["error_msg"]
+            pending=asyncio.create_task(second._process_context(context_for({"role":"user","content":"second"})))
+            await asyncio.sleep(.01)
+            assert calls==[first]
+            assert not pending.done()
             release.set()
             await asyncio.wait_for(task,timeout=1)
+            await asyncio.wait_for(pending,timeout=1)
+            assert calls==[first,second]
+            second.push_error.assert_not_awaited()
         assert not vp._TURN_LOCK.locked()
+        assert vp._waiting_turns==0
+    asyncio.run(perform())
+
+
+def test_busy_wait_times_out_without_calling_model_or_unlocking_owner():
+    async def perform():
+        vp._TURN_LOCK=asyncio.Lock()
+        await vp._TURN_LOCK.acquire()
+        service=make_service()
+        service.push_error=AsyncMock()
+        backend=AsyncMock()
+        try:
+            with patch.object(vp,'BUSY_WAIT_SECONDS',.01), patch.object(OpenAILLMService,'_process_context',backend):
+                await service._process_context(context_for({'role':'user','content':'followup'}))
+            backend.assert_not_awaited()
+            assert 'stayed busy' in service.push_error.await_args.kwargs['error_msg']
+            assert vp._TURN_LOCK.locked()
+            assert vp._waiting_turns==0
+        finally:vp._TURN_LOCK.release()
+    asyncio.run(perform())
+
+
+def test_only_one_waiting_followup_and_cancel_cleans_capacity():
+    async def perform():
+        vp._TURN_LOCK=asyncio.Lock()
+        await vp._TURN_LOCK.acquire()
+        second,third=make_service(),make_service()
+        third.push_error=AsyncMock()
+        pending=asyncio.create_task(second._process_context(context_for({'role':'user','content':'second'})))
+        await asyncio.sleep(.01)
+        assert vp._waiting_turns==1
+        await third._process_context(context_for({'role':'user','content':'third'}))
+        assert 'already waiting' in third.push_error.await_args.kwargs['error_msg']
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):await pending
+        assert vp._waiting_turns==0
+        assert vp._TURN_LOCK.locked()
+        vp._TURN_LOCK.release()
+    asyncio.run(perform())
+
+
+def test_stuck_generation_has_deadline_and_releases_slot():
+    async def perform():
+        vp._TURN_LOCK=asyncio.Lock()
+        service=make_service()
+        service.push_error=AsyncMock()
+        async def stuck(self,context):await asyncio.Event().wait()
+        with patch.object(vp,'TURN_TIMEOUT_SECONDS',.01), patch.object(OpenAILLMService,'_process_context',stuck):
+            await service._process_context(context_for({'role':'user','content':'first'}))
+        assert not vp._TURN_LOCK.locked()
+        assert 'timed out' in service.push_error.await_args.kwargs['error_msg']
+    asyncio.run(perform())
+
+
+def test_cancel_active_generation_releases_slot_without_replay():
+    async def perform():
+        vp._TURN_LOCK=asyncio.Lock()
+        started=asyncio.Event()
+        calls=[]
+        async def partial(self,context):
+            calls.append('partial response')
+            started.set()
+            await asyncio.Event().wait()
+        with patch.object(OpenAILLMService,'_process_context',partial):
+            task=asyncio.create_task(make_service()._process_context(context_for({'role':'user','content':'first'})))
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):await task
+        assert calls==['partial response']
+        assert not vp._TURN_LOCK.locked()
+    asyncio.run(perform())
+
+
+def test_waiting_followup_respects_rate_limit_from_previous_turn():
+    async def perform():
+        vp._TURN_LOCK=asyncio.Lock()
+        vp._blocked_until=0.0
+        started,release=asyncio.Event(),asyncio.Event()
+        first,second=make_service(),make_service()
+        first.push_error=second.push_error=AsyncMock()
+        calls=[]
+        async def limited(self,context):
+            calls.append(self)
+            started.set()
+            await release.wait()
+            raise fake_429('15')
+        try:
+            with patch.object(OpenAILLMService,'_process_context',limited):
+                task=asyncio.create_task(first._process_context(context_for({'role':'user','content':'first'})))
+                await started.wait()
+                pending=asyncio.create_task(second._process_context(context_for({'role':'user','content':'followup'})))
+                await asyncio.sleep(.01)
+                release.set()
+                await asyncio.gather(task,pending)
+            assert calls==[first]
+            assert not vp._TURN_LOCK.locked()
+            assert vp._waiting_turns==0
+            assert 'cooling down' in second.push_error.await_args.kwargs['error_msg']
+        finally:vp._blocked_until=0.0
     asyncio.run(perform())
 
 
