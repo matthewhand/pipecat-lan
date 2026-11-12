@@ -81,3 +81,37 @@ The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTT
 - Primary audio.cpp-hub :18080 now hosts Nemotron 3.5 ASR Q8, instance name nemotron-asr.
 - Pipecat still targets the standalone Faster-Whisper :9002 for STT until the multipart hub patch or a native adapter is deployed.
 - Qwen3 VoiceDesign :18081 remains the TTS endpoint and returned playable WAV in synthetic voice tests.
+
+## Kiosk integration (ubuntu-gtx + face presence)
+
+The Playground client served by this bot (`/client/`) is the wall display on
+ubuntu-gtx. Chrome there autostarts in `--kiosk` mode on this host's
+`:8186/client/` with DevTools on `127.0.0.1:9222` (gtx only).
+
+[face-presence-private](https://github.com/matthewhand/face-presence-private)
+runs headless on gtx with the `x11-kiosk-prompt` profile:
+
+- **Gate:** the webcam is only opened after 5 minutes of no X input on the
+  kiosk (`x11` detector, `idle_seconds: 300`) or while a screensaver is
+  active. It is held while a face is present (`hold_while_present`) and
+  released when the face leaves.
+- **Prompt, not auto-connect:** on a face it runs `kiosk-prompt show`, which
+  injects a click-through "Hi! Tap Connect to talk" banner and a pulsing ring
+  around this client's **Connect** button over DevTools. It never connects or
+  opens the microphone; a person has to tap Connect. On face-gone it runs
+  `kiosk-prompt hide`. A session that is already connected is left alone.
+- **Auto-hide on Connect:** the injected overlay polls for the Connect
+  button every 500 ms and removes itself once the button disappears (it turns
+  into Disconnect when a session starts), so no hook in this bot is needed.
+- **Optional auto-disconnect:** `KIOSK_DISCONNECT_AFTER_ABSENT_SECONDS` in
+  gtx's `~/.config/face-presence/kiosk-prompt.env` (default 0 = off) clicks
+  Disconnect after a long absence.
+- **Presence to Home Assistant:** face presence publishes retained
+  `face_presence/<host>/present` ON/OFF (binary_sensor, occupancy) over MQTT
+  when its broker login is configured.
+
+Nothing in this repo changes for the integration; the bot keeps the hosted
+`tiny` LiteLLM group. The MacBook's avatar can also use this bot as its voice
+endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
+If the bot only accepts one session at a time, a kiosk session and a Mac
+avatar session will contend.
