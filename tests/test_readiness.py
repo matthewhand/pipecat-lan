@@ -1,4 +1,7 @@
-import os, json, time, asyncio, ast
+import argparse
+import asyncio
+import json
+import os
 import pytest
 import httpx
 import readiness
@@ -207,18 +210,27 @@ def test_separate_apps_no_shared_cache(monkeypatch):
     assert calls["n"] == 2
 
 
-def test_status_compatibility(monkeypatch):
-    import argparse; import sys; sys.path.insert(0,".venv/lib/python3.12/site-packages"); import pipecat.runner.run as runner
+def test_status_compatibility_when_backend_refuses():
+    import pipecat.runner.run as runner
+
+    def refused(request):
+        raise httpx.ConnectError("synthetic refusal")
+
     app = FastAPI()
-    ns = argparse.Namespace(transport="webrtc")
-    runner._setup_unified_start_route(app, ns, {})
-    readiness.install_readiness(app)
-    async def _run():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-            return await c.get("/status")
-    r = asyncio.run(_run())
-    assert r.status_code == 200
-    assert r.json() == {"status": "ready", "transports": ["webrtc"]}
+    runner._setup_unified_start_route(app, argparse.Namespace(transport="webrtc"), {})
+    readiness.install_readiness(
+        app,
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(refused)),
+        env_snapshot='["http://127.0.0.1:19001/v1"]',
+    )
+
+    dependencies = req(app)
+    status = req(app, path="/status")
+    assert dependencies.status_code == 503
+    assert dependencies.json()["status"] == "unavailable"
+    assert dependencies.headers["cache-control"] == "no-store"
+    assert status.status_code == 200
+    assert status.json() == {"status": "ready", "transports": ["webrtc"]}
 
 
 @pytest.mark.parametrize("url", [
@@ -382,3 +394,140 @@ def test_duplicate_normalization():
     assert readiness._load_urls_from_raw(
         '["http://127.0.0.1:19001","http://127.0.0.1:19001/"]'
     ) == (None, "invalid_targets")
+
+
+@pytest.mark.parametrize("body", [
+    b'{"data": [], "data": [{"id": "fake"}]}',
+    b'{"data": [{"id": "", "id": "fake"}]}',
+    b'{"data": [{"id": "   "}]}',
+    b'{"data": [{"id": "fake"}], "extra": NaN}',
+])
+def test_rejects_ambiguous_metadata(body):
+    def handler(request):
+        return httpx.Response(200, content=body)
+
+    app = FastAPI()
+    readiness.install_readiness(
+        app,
+        env_snapshot='["http://127.0.0.1:19001/v1"]',
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    response = req(app)
+    assert response.status_code == 503
+    assert response.json()["dependencies"] == [
+        {"label": "llm_backend_0", "status": "unavailable"},
+    ]
+
+
+def test_target_clients_do_not_share_state():
+    clients = []
+    observed = []
+
+    async def handler(request):
+        observed.append((request.method, str(request.url), dict(request.headers)))
+        return httpx.Response(
+            200, json={"data": [{"id": "synthetic-id"}]},
+            headers={"set-cookie": "probe-cookie=should-not-forward"},
+        )
+
+    def factory():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False)
+        clients.append(client)
+        return client
+
+    app = FastAPI()
+    readiness.install_readiness(
+        app,
+        client_factory=factory,
+        env_snapshot='["http://127.0.0.1:19001/v1", "http://127.0.0.1:19002/v1"]',
+    )
+    response = req(app)
+
+    assert len(clients) == 2 and all(client.is_closed for client in clients)
+    assert {(method, url) for method, url, _ in observed} == {
+        ("GET", "http://127.0.0.1:19001/v1/models"),
+        ("GET", "http://127.0.0.1:19002/v1/models"),
+    }
+    for _, _, headers in observed:
+        assert not {"authorization", "proxy-authorization", "cookie"} & headers.keys()
+    assert response.json()["reason"] == "effective_route_unverified"
+    assert "synthetic-id" not in response.text
+    assert "probe-cookie" not in response.text
+
+
+def test_probe_setup_failure_is_sanitized():
+    def factory():
+        raise RuntimeError("private-target-details")
+
+    app = FastAPI()
+    readiness.install_readiness(
+        app,
+        client_factory=factory,
+        env_snapshot='["http://127.0.0.1:19001/v1"]',
+    )
+    response = req(app)
+    assert response.status_code == 503
+    assert response.json()["status"] == "unavailable"
+    assert "private-target-details" not in response.text
+
+
+def test_stale_refresh_mixed_policy_and_recovery():
+    async def run():
+        now = [0.0]
+        refresh_started = asyncio.Event()
+        finish_refresh = asyncio.Event()
+        calls = []
+        refreshing = False
+
+        async def handler(request):
+            calls.append(request.url.port)
+            if refreshing and request.url.port == 19001:
+                refresh_started.set()
+                await finish_refresh.wait()
+            if not refreshing and request.url.port == 19002:
+                raise httpx.ConnectError("synthetic refusal")
+            return httpx.Response(200, json={"data": [{"id": "synthetic-id"}]})
+
+        app = FastAPI()
+        readiness.install_readiness(
+            app,
+            clock=lambda: now[0],
+            client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            env_snapshot='["http://127.0.0.1:19001/v1", "http://127.0.0.1:19002/v1"]',
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            initial = await client.get("/readiness")
+            assert initial.status_code == 503
+            assert initial.json()["status"] == "unavailable"
+            assert [item["status"] for item in initial.json()["dependencies"]] == [
+                "available", "unavailable",
+            ]
+
+            refreshing = True
+            now[0] = readiness.CACHE_TTL
+            first = asyncio.create_task(client.get("/readiness"))
+            try:
+                await asyncio.wait_for(refresh_started.wait(), 1)
+                concurrent = await asyncio.wait_for(
+                    asyncio.gather(*(client.get("/readiness") for _ in range(8))), 1
+                )
+                assert all(response.status_code == 503 for response in concurrent)
+                assert all(response.json() == {
+                    "scope": "llm_backend_metadata",
+                    "status": "stale",
+                    "reason": "refresh_in_progress",
+                    "dependencies": [],
+                } for response in concurrent)
+            finally:
+                finish_refresh.set()
+                recovered = await asyncio.wait_for(first, 1)
+            assert recovered.status_code == 503
+            assert recovered.json()["status"] == "unknown"
+            assert recovered.json()["reason"] == "effective_route_unverified"
+            assert all(item["status"] == "available" for item in recovered.json()["dependencies"])
+            assert (await client.get("/readiness")).json() == recovered.json()
+            assert sorted(calls) == [19001, 19001, 19002, 19002]
+    asyncio.run(run())

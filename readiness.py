@@ -9,7 +9,7 @@ import ipaddress
 import json
 import os
 import time
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import FastAPI
@@ -86,49 +86,78 @@ def _load_urls_from_raw(raw: str | None) -> tuple[list[str] | None, str]:
     return list(arr), "ok"
 
 
-async def _check_one(client, url: str) -> bool:
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("ambiguous metadata")
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError("invalid JSON constant")
+
+
+async def _check_one(client_factory, url: str) -> bool:
     try:
-        async with asyncio.timeout(TOTAL_TIMEOUT):
-            async with client.stream("GET", url.rstrip("/") + "/models", headers={"Accept-Encoding": "identity"}) as r:
-                if r.status_code != 200:
+        # Each target owns a fresh client. HTTP cookies are not scoped by
+        # port, so reusing a client could forward state across loopback peers.
+        async with asyncio.timeout(TOTAL_TIMEOUT), client_factory() as client:
+            async with client.stream(
+                "GET", url.rstrip("/") + "/models",
+                headers={"Accept-Encoding": "identity"},
+            ) as response:
+                if response.status_code != 200:
                     return False
-                ce = r.headers.get("content-encoding")
-                if ce is not None and ce.lower() not in ("", "identity"):
+                encoding = response.headers.get("content-encoding", "")
+                if encoding.lower() not in ("", "identity"):
                     return False
-                cl = r.headers.get("content-length")
-                if cl is not None:
-                    try:
-                        if int(cl) > RESPONSE_LIMIT:
-                            return False
-                    except ValueError:
-                        return False
+                length = response.headers.get("content-length")
+                if length is not None and (
+                    not length.isascii() or not length.isdecimal() or int(length) > RESPONSE_LIMIT
+                ):
+                    return False
                 body = bytearray()
-                async for chunk in r.aiter_bytes(chunk_size=4096):
+                async for chunk in response.aiter_bytes(chunk_size=4096):
                     body.extend(chunk)
                     if len(body) > RESPONSE_LIMIT:
                         return False
-                raw = bytes(body)
+                if length is not None and len(body) != int(length):
+                    return False
+
+        data = json.loads(
+            body, object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
     except Exception:
+        # Transport and parser errors may contain endpoint data. Only emit
+        # the fixed status; request cancellation is allowed to propagate.
         return False
-    try:
-        data = json.loads(raw)
-    except Exception:
-        return False
+
     models = data.get("data") if isinstance(data, dict) else None
     if not isinstance(models, list) or not models:
         return False
-    for m in models:
-        if not isinstance(m, dict):
-            return False
-        mid = m.get("id")
-        if not isinstance(mid, str) or not mid:
+    for model in models:
+        model_id = model.get("id") if isinstance(model, dict) else None
+        if not isinstance(model_id, str) or not model_id.strip():
             return False
     return True
+
+
+def _result(status: str, reason: str, dependencies: list[dict[str, str]]) -> dict[str, Any]:
+    return {
+        "scope": "llm_backend_metadata",
+        "status": status,
+        "reason": reason,
+        "dependencies": dependencies,
+    }
 
 
 def install_readiness(app: FastAPI, *, client_factory=None, clock=None, env_snapshot=None) -> None:
     if client_factory is None:
         import httpx
+
         def client_factory():
             return httpx.AsyncClient(follow_redirects=False, trust_env=False)
     if clock is None:
@@ -137,39 +166,36 @@ def install_readiness(app: FastAPI, *, client_factory=None, clock=None, env_snap
         env_snapshot = os.environ.get("PIPECAT_READINESS_LLM_URLS")
 
     urls, reason_config = _load_urls_from_raw(env_snapshot)
-    lock = asyncio.Lock()
-    cache: dict[str, Any] = {"ts": 0.0, "data": None}
+    refresh_lock = asyncio.Lock()
+    cached: dict[str, Any] | None = None
+    observed_at = 0.0
 
     async def _run_checks() -> dict[str, Any]:
         if urls is None:
-            return {"scope": "llm_backend_metadata", "status": "unknown",
-                    "reason": "missing_targets" if reason_config == "missing_targets" else "invalid_targets",
-                    "dependencies": []}
-        async with client_factory() as client:
-            results = await asyncio.gather(*[_check_one(client, u) for u in urls])
-        all_ok = all(results)
-        if all_ok:
-            status = "unknown"
-            reason = "effective_route_unverified"
-        else:
-            status = "unavailable"
-            reason = "backend_unavailable"
-        deps = [{"label": f"llm_backend_{i}", "status": "available" if ok else "unavailable"}
-                for i, ok in enumerate(results)]
-        return {"scope": "llm_backend_metadata", "status": status,
-                "reason": reason, "dependencies": deps}
+            return _result("unknown", reason_config, [])
 
-    async def _readiness() -> JSONResponse:
-        async with lock:
-            now = clock()
-            if cache["data"] is not None and (now - cache["ts"]) < CACHE_TTL:
-                data = cache["data"]
-            else:
-                data = await _run_checks()
-                cache["ts"] = clock()
-                cache["data"] = data
-        return JSONResponse(data, status_code=503)
+        results = await asyncio.gather(*(_check_one(client_factory, url) for url in urls))
+        dependencies = [
+            {"label": f"llm_backend_{index}", "status": "available" if ok else "unavailable"}
+            for index, ok in enumerate(results)
+        ]
+        if not all(results):
+            return _result("unavailable", "backend_unavailable", dependencies)
+        return _result("unknown", "effective_route_unverified", dependencies)
 
     @app.get("/readiness")
     async def readiness():
-        return await _readiness()
+        nonlocal cached, observed_at
+
+        # Only a refresh awaits under the lock. Concurrent readers with an
+        # expired observation get no old availability claims or extra probe.
+        if cached is not None and refresh_lock.locked():
+            data = _result("stale", "refresh_in_progress", [])
+        else:
+            async with refresh_lock:
+                age = clock() - observed_at
+                if cached is None or not 0 <= age < CACHE_TTL:
+                    cached = await _run_checks()
+                    observed_at = clock()
+                data = cached
+        return JSONResponse(data, status_code=503, headers={"Cache-Control": "no-store"})

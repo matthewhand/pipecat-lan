@@ -118,15 +118,18 @@ avatar session will contend.
 
 ## Readiness
 
-GET /readiness reports LLM backend metadata reachability only (scope=llm_backend_metadata). It never asserts actual routed backend or speech readiness; effective-route verification is deferred.
+The Pipecat runner's `GET /status` response and Docker health check retain their existing liveness and transport discovery contracts. Clients evaluating the selected LLM route should query `GET /readiness` separately. Its `llm_backend_metadata` scope reports bounded metadata reachability for explicitly configured targets.
 
-Operator contract:
-- Config: `PIPECAT_READINESS_LLM_URLS` JSON array, e.g. `["http://127.0.0.1:19001/v1"]`. Loopback only, explicit port, max 4 unique endpoints, root or `/v1`. No DNS, credentials, query, fragment, or HTTPS.
-- Missing/invalid config -> HTTP 503 `unknown`.
-- Unreachable or invalid metadata -> HTTP 503 `unavailable`.
-- All metadata reachable -> HTTP 503 `unknown` (`effective_route_unverified`).
-- No state is ready; metadata is not routed/voice readiness.
-- Per-backend 2s deadline, 64KiB identity body, 5s process-local cache, one batch at a time.
-- GET-only; no auth, proxy, retry, redirect, model load, recovery, or inference.
-- `/status` unchanged (discovery); Docker healthcheck unchanged (liveness).
-- Source-only, not deployed.
+Set `PIPECAT_READINESS_LLM_URLS` to a JSON array of up to four unique literal loopback HTTP API roots with explicit ports, for example `["http://127.0.0.1:19001/v1"]`. The path can be empty, `/` or `/v1`. Missing or invalid configuration returns HTTP 503 `unknown` and opens no connection. Only the configured endpoints receive a `GET` to their `/models` route, with no proxy, redirects, cookies, credentials or model requests.
+
+| Observation | HTTP | Status |
+| --- | --- | --- |
+| A configured target refuses, times out or returns invalid metadata | 503 | `unavailable` |
+| Every configured target returns valid metadata | 503 | `unknown` / `effective_route_unverified` |
+| A previous observation expired and another request is refreshing it | 503 | `stale` / `refresh_in_progress` |
+
+Individual dependencies can be reported `available` after valid metadata. A mixed pool is `unavailable` because its effective routing and fallback policy cannot be inferred from this list. Recovery refreshes individual observations from new metadata. Even an all-available list cannot verify which backend the selected LiteLLM group will use, so this endpoint does not return a route-ready result.
+
+Each target has an isolated client, a two-second whole-probe deadline and a 64 KiB identity-encoded response limit. A process-local five-second cache and a single refresh allow concurrent polls without a request storm. A cold poll waits for that bounded batch. During a refresh of expired data, concurrent polls receive `stale` with no old dependency claims. Responses are marked `Cache-Control: no-store`.
+
+This is a source-only contract. Runtime speech, recovered backends and the effective gateway route require separate verification.
