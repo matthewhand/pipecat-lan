@@ -1,0 +1,384 @@
+import os, json, time, asyncio, ast
+import pytest
+import httpx
+import readiness
+from fastapi import FastAPI
+
+
+def make_app():
+    return FastAPI()
+
+
+def req(app, path="/readiness"):
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            return await c.get(path)
+    return asyncio.run(_run())
+
+
+@pytest.mark.parametrize("raw", [
+    None, "", "notjson", "[]", "[1]", '["x"]', '["http://example.com:80/m"]',
+    '["http://127.0.0.1:80/models?x=1"]', '["http://127.0.0.1:80/v1?"]', '["ftp://127.0.0.1:80/"]',
+])
+def test_invalid_config(raw, monkeypatch):
+    if raw is None:
+        monkeypatch.delenv("PIPECAT_READINESS_LLM_URLS", raising=False)
+    else:
+        monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", raw)
+    app = make_app()
+    readiness.install_readiness(app)
+    r = req(app)
+    assert r.status_code == 503
+    d = r.json()
+    assert d["status"] in ("unknown", "unavailable")
+
+
+@pytest.mark.parametrize("meta", [
+    "http://127.0.0.1:80/", "http://127.0.0.1:80/v1", "http://127.0.0.1:80",
+])
+def test_valid_single(meta, monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps([meta]))
+    app = make_app()
+    async def handler(request):
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.status_code == 503
+    assert r.json()["status"] == "unknown"
+
+
+def test_200_success_unknown(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    async def handler(request):
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.status_code == 503
+    assert r.json()["status"] == "unknown"
+
+
+def test_non200_redirect_no_follow(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    async def handler(request):
+        return httpx.Response(302, headers={"location": "http://127.0.0.1:80/models"})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.json()["status"] == "unavailable"
+
+
+def test_refused_error(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    async def handler(request):
+        raise httpx.ConnectError("refused")
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.json()["status"] == "unavailable"
+
+
+def test_timeout(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    async def handler(request):
+        await asyncio.sleep(10)
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    # patch TOTAL_TIMEOUT small
+    orig = readiness.TOTAL_TIMEOUT
+    readiness.TOTAL_TIMEOUT = 0.01
+    try:
+        r = req(app)
+    finally:
+        readiness.TOTAL_TIMEOUT = orig
+    assert r.json()["status"] == "unavailable"
+
+
+def test_oversized(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    big = "x" * (readiness.RESPONSE_LIMIT + 10)
+    async def handler(request):
+        return httpx.Response(200, json={"data": [{"id": big}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.json()["status"] == "unavailable"
+
+
+def test_concurrent_one_upstream(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    calls = {"n": 0}
+    async def handler(request):
+        calls["n"] += 1
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            await asyncio.gather(*[c.get("/readiness") for _ in range(10)])
+    asyncio.run(run())
+    assert calls["n"] == 1
+
+
+def test_ttl_expiry_two_calls(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    calls = {"n": 0}
+    async def handler(request):
+        calls["n"] += 1
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    t = [0.0]
+    readiness.install_readiness(app, client_factory=factory, clock=lambda: t[0])
+    r1 = req(app)
+    t[0] = 100.0
+    r2 = req(app)
+    assert calls["n"] == 2
+
+
+def test_cancellation_releases_lock(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    async def handler(request):
+        await asyncio.sleep(10)
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            task = asyncio.ensure_future(c.get("/readiness"))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+            r = await c.get("/readiness")
+            return r
+    r = asyncio.run(run())
+    assert r.status_code == 503
+
+
+def test_env_snapshot_fixed(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app = make_app()
+    snap = os.environ.get("PIPECAT_READINESS_LLM_URLS")
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:99"]))
+    async def handler(request):
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory, env_snapshot=snap)
+    r = req(app)
+    assert r.status_code == 503
+
+
+def test_separate_apps_no_shared_cache(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:80"]))
+    app1 = make_app()
+    app2 = make_app()
+    calls = {"n": 0}
+    async def handler(request):
+        calls["n"] += 1
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app1, client_factory=factory)
+    readiness.install_readiness(app2, client_factory=factory)
+    req(app1); req(app2)
+    assert calls["n"] == 2
+
+
+def test_status_compatibility(monkeypatch):
+    import argparse; import sys; sys.path.insert(0,".venv/lib/python3.12/site-packages"); import pipecat.runner.run as runner
+    app = FastAPI()
+    ns = argparse.Namespace(transport="webrtc")
+    runner._setup_unified_start_route(app, ns, {})
+    readiness.install_readiness(app)
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            return await c.get("/status")
+    r = asyncio.run(_run())
+    assert r.status_code == 200
+    assert r.json() == {"status": "ready", "transports": ["webrtc"]}
+
+
+@pytest.mark.parametrize("url", [
+    "localhost:80", "8.8.8.8:80", "10.0.0.1:80", "user:pass@127.0.0.1:80",
+    "127.0.0.1:bad", "127.0.0.1:65536", "127.0.0.1", "127.0.0.1:0",
+    "127.0.0.1:80/v1;x", "127.0.0.1:80/#x", "https127.0.0.1:80",
+])
+def test_url_rejections(url):
+    assert readiness._valid_url(url) is False
+
+def test_url_ipv6_valid():
+    assert readiness._valid_url("http://[::1]:80/") is True
+
+
+@pytest.mark.parametrize("meta", [
+    {}, [], {"data": []}, {"data": [{}]}, {"data": [{"id": 1}]},
+    {"data": [{"id": ""}]}, {"data": "bad"},
+])
+def test_metadata_rejections(meta, monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:19001/v1"]))
+    app = make_app()
+    async def handler(request):
+        assert str(request.url) == "http://127.0.0.1:19001/v1/models"
+        assert "authorization" not in request.headers
+        assert "cookie" not in request.headers
+        assert "proxy-authorization" not in request.headers
+        return httpx.Response(200, content=json.dumps(meta).encode())
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.status_code == 503
+    assert r.json()["reason"] == "backend_unavailable"
+
+def test_metadata_rejections_raw(monkeypatch):
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", json.dumps(["http://127.0.0.1:19001/v1"]))
+    app = make_app()
+    async def handler(request):
+        return httpx.Response(200, content=b"bad")
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
+    readiness.install_readiness(app, client_factory=factory)
+    r = req(app)
+    assert r.status_code == 503
+    assert r.json()["reason"] == "backend_unavailable"
+
+
+def test_target_limit_and_duplicate():
+    urls = [f"http://127.0.0.1:{19000+i}/v1" for i in range(5)] + ["http://127.0.0.1:19000/v1/"]
+    raw = json.dumps(urls)
+    assert readiness._load_urls_from_raw(raw) == (None, "invalid_targets")
+
+
+def test_default_factory_settings(monkeypatch):
+    saved = httpx.AsyncClient
+    observed = []
+    calls = []
+    async def handler(request):
+        calls.append(request)
+        assert request.method == "GET"
+        assert str(request.url) == "http://127.0.0.1:19001/v1/models"
+        assert "authorization" not in request.headers
+        assert "cookie" not in request.headers
+        return httpx.Response(302, headers={"location": "http://example.invalid/"})
+    def wrapped(*args, **kwargs):
+        if "transport" not in kwargs:
+            observed.append(dict(kwargs))
+            kwargs["transport"] = httpx.MockTransport(handler)
+        return saved(*args, **kwargs)
+    monkeypatch.setattr(httpx, "AsyncClient", wrapped)
+    app = FastAPI()
+    readiness.install_readiness(app, env_snapshot='["http://127.0.0.1:19001/v1"]')
+    response = req(app)
+    assert response.status_code == 503
+    assert response.json()["status"] == "unavailable"
+    assert len(calls) == 1
+    assert observed == [{"follow_redirects": False, "trust_env": False}]
+
+
+@pytest.mark.parametrize("mode", ["oversize", "timeout", "encoded"])
+def test_stream_limits_and_cleanup(mode, monkeypatch):
+    monkeypatch.setattr(readiness, "TOTAL_TIMEOUT", 0.02)
+    closed = []
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            if mode == "timeout":
+                await asyncio.Event().wait()
+            for _ in range(18):
+                yield b"x" * 4096
+        async def aclose(self):
+            closed.append(True)
+    async def handler(request):
+        assert request.method == "GET"
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(200, stream=Stream(),
+            headers={"content-encoding": "gzip"} if mode == "encoded" else {})
+    app = FastAPI()
+    readiness.install_readiness(app,
+        env_snapshot='["http://127.0.0.1:19001/v1"]',
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    response = req(app)
+    assert response.json()["status"] == "unavailable"
+    assert closed == [True]
+
+
+def test_cancel_then_success_and_cache():
+    async def run():
+        entered = asyncio.Event()
+        canceled = asyncio.Event()
+        calls = []
+        async def handler(request):
+            calls.append(request)
+            if len(calls) == 1:
+                entered.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    canceled.set()
+            return httpx.Response(200, json={"data": [{"id": "fake"}]})
+        app = FastAPI()
+        readiness.install_readiness(app,
+            env_snapshot='["http://127.0.0.1:19001/v1"]',
+            client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://test") as client:
+            task = asyncio.create_task(client.get("/readiness"))
+            await asyncio.wait_for(entered.wait(), 1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert canceled.is_set()
+            result = await asyncio.wait_for(client.get("/readiness"), 1)
+            assert result.json()["reason"] == "effective_route_unverified"
+            assert result.json()["dependencies"][0]["status"] == "available"
+            await client.get("/readiness")
+            assert len(calls) == 2
+    asyncio.run(run())
+
+
+def test_snapshot_target_and_ttl_boundary(monkeypatch):
+    seen = []
+    now = [0.0]
+    async def handler(request):
+        seen.append(request.url.port)
+        return httpx.Response(200, json={"data": [{"id": "fake"}]})
+    app = FastAPI()
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", '["http://127.0.0.1:19001/v1"]')
+    readiness.install_readiness(app, clock=lambda: now[0],
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setenv("PIPECAT_READINESS_LLM_URLS", '["http://127.0.0.1:19002/v1"]')
+    req(app)
+    now[0] = 4.99
+    req(app)
+    assert seen == [19001]
+    now[0] = 5.0
+    req(app)
+    assert seen == [19001, 19001]
+
+
+def test_duplicate_normalization():
+    assert readiness._load_urls_from_raw(
+        '["http://127.0.0.1:19001","http://127.0.0.1:19001/"]'
+    ) == (None, "invalid_targets")

@@ -115,3 +115,18 @@ Nothing in this repo changes for the integration; the bot keeps the hosted
 endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
 avatar session will contend.
+
+## Readiness
+
+GET /readiness reports LLM backend metadata reachability only (scope=llm_backend_metadata). It never asserts actual routed backend or speech readiness; effective-route verification is deferred.
+
+Operator contract:
+- Config: `PIPECAT_READINESS_LLM_URLS` JSON array, e.g. `["http://127.0.0.1:19001/v1"]`. Loopback only, explicit port, max 4 unique endpoints, root or `/v1`. No DNS, credentials, query, fragment, or HTTPS.
+- Missing/invalid config -> HTTP 503 `unknown`.
+- Unreachable or invalid metadata -> HTTP 503 `unavailable`.
+- All metadata reachable -> HTTP 503 `unknown` (`effective_route_unverified`).
+- No state is ready; metadata is not routed/voice readiness.
+- Per-backend 2s deadline, 64KiB identity body, 5s process-local cache, one batch at a time.
+- GET-only; no auth, proxy, retry, redirect, model load, recovery, or inference.
+- `/status` unchanged (discovery); Docker healthcheck unchanged (liveness).
+- Source-only, not deployed.
