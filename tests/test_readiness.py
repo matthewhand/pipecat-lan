@@ -98,13 +98,8 @@ def test_timeout(monkeypatch):
     def factory():
         return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
     readiness.install_readiness(app, client_factory=factory)
-    # patch TOTAL_TIMEOUT small
-    orig = readiness.TOTAL_TIMEOUT
-    readiness.TOTAL_TIMEOUT = 0.01
-    try:
-        r = req(app)
-    finally:
-        readiness.TOTAL_TIMEOUT = orig
+    monkeypatch.setattr(readiness, "TOTAL_TIMEOUT", 0.01)
+    r = req(app)
     assert r.json()["status"] == "unavailable"
 
 
@@ -531,3 +526,9 @@ def test_stale_refresh_mixed_policy_and_recovery():
             assert (await client.get("/readiness")).json() == recovered.json()
             assert sorted(calls) == [19001, 19001, 19002, 19002]
     asyncio.run(run())
+
+
+def test_target_loader_returns_normalized_root():
+    assert readiness._load_urls_from_raw(
+        '["http://127.0.0.1:19001/", "http://[::1]:19002/v1"]'
+    ) == (["http://127.0.0.1:19001", "http://[::1]:19002/v1"], "ok")

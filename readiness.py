@@ -83,7 +83,7 @@ def _load_urls_from_raw(raw: str | None) -> tuple[list[str] | None, str]:
         return None, "invalid_targets"
     if any(not _valid_url(x) for x in arr):
         return None, "invalid_targets"
-    return list(arr), "ok"
+    return normalized, "ok"
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -105,7 +105,7 @@ async def _check_one(client_factory, url: str) -> bool:
         # port, so reusing a client could forward state across loopback peers.
         async with asyncio.timeout(TOTAL_TIMEOUT), client_factory() as client:
             async with client.stream(
-                "GET", url.rstrip("/") + "/models",
+                "GET", url + "/models",
                 headers={"Accept-Encoding": "identity"},
             ) as response:
                 if response.status_code != 200:
@@ -155,6 +155,7 @@ def _result(status: str, reason: str, dependencies: list[dict[str, str]]) -> dic
 
 
 def install_readiness(app: FastAPI, *, client_factory=None, clock=None, env_snapshot=None) -> None:
+    """Register metadata probes. A custom factory supplies a fresh async client context per target."""
     if client_factory is None:
         import httpx
 
