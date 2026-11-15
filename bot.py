@@ -86,5 +86,7 @@ async def bot(runner_args: RunnerArguments):
     await runner.run()
 
 if __name__ == "__main__":
-    from pipecat.runner.run import main
+    from pipecat.runner.run import app, main
+    from readiness import install_readiness
+    install_readiness(app)
     main()

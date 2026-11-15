@@ -115,3 +115,21 @@ Nothing in this repo changes for the integration; the bot keeps the hosted
 endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
 avatar session will contend.
+
+## Readiness
+
+The Pipecat runner's `GET /status` response and Docker health check retain their existing liveness and transport discovery contracts. Clients evaluating the selected LLM route should query `GET /readiness` separately. Its `llm_backend_metadata` scope reports bounded metadata reachability for explicitly configured targets.
+
+Set `PIPECAT_READINESS_LLM_URLS` to a JSON array of up to four unique literal loopback HTTP API roots with explicit ports, for example `["http://127.0.0.1:19001/v1"]`. The path can be empty, `/` or `/v1`. Missing or invalid configuration returns HTTP 503 `unknown` and opens no connection. Only the configured endpoints receive a `GET` to their `/models` route, with no proxy, redirects, cookies, credentials or model requests.
+
+| Observation | HTTP | Status |
+| --- | --- | --- |
+| A configured target refuses, times out or returns invalid metadata | 503 | `unavailable` |
+| Every configured target returns valid metadata | 503 | `unknown` / `effective_route_unverified` |
+| A previous observation expired and another request is refreshing it | 503 | `stale` / `refresh_in_progress` |
+
+Individual dependencies can be reported `available` after valid metadata. A mixed pool is `unavailable` because its effective routing and fallback policy cannot be inferred from this list. Recovery refreshes individual observations from new metadata. Even an all-available list cannot verify which backend the selected LiteLLM group will use, so this endpoint does not return a route-ready result.
+
+Each target has an isolated client, a two-second whole-probe deadline and a 64 KiB identity-encoded response limit. A process-local five-second cache and a single refresh allow concurrent polls without a request storm. A cold poll waits for that bounded batch. During a refresh of expired data, concurrent polls receive `stale` with no old dependency claims. Responses are marked `Cache-Control: no-store`.
+
+This is a source-only contract. Runtime speech, recovered backends and the effective gateway route require separate verification.
