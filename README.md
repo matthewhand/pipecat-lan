@@ -1,13 +1,13 @@
 # Pipecat LAN voice prototype (isolated staging)
 
-Status: running LAN prototype; unauthenticated and intended only for the trusted LAN. Inference uses the local LiteLLM gateway, which can forward to cloud providers. The owner approved model group tiny. Pipecat 1.14.0 uses the SmallWebRTC prebuilt browser UI and Docker Compose, with an Ubuntu-Max override.
+Status: running LAN prototype; unauthenticated and intended only for the trusted LAN. The live Ubuntu-Max service uses the LiteLLM `local` group on port 8000 with a 4,096-token context. Pipecat 1.14.0 uses the SmallWebRTC prebuilt browser UI and Docker Compose, with an Ubuntu-Max override.
 
 ## Data path
 
 Browser <-> SmallWebRTC Pipecat
  -> local Faster-Whisper :9002 (/v1/audio/transcriptions)
- -> local LiteLLM :8000 (/v1/chat/completions, default model group `tiny`;
-    LiteLLM chooses the underlying cloud/local provider and fallback)
+ -> local LiteLLM :8000 (/v1/chat/completions, `local` on Ubuntu-Max;
+    Gyro-S is preferred and Qwen3.8-27B is the fallback)
  -> local audio.cpp-hub Qwen3 :18081 (/v1/audio/speech; WAV adapter)
  -> Browser.
 
@@ -32,8 +32,8 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 ## P0.5 voice safety (source-only)
 
-- Default `LITELLM_MODEL=tiny`; Pipecat accesses only the local LiteLLM gateway.
-- Conversation context is limited to `LLM_CONTEXT_TOKENS=8192`, including system
+- Host-only defaults are `LITELLM_MODEL=tiny` and `LLM_CONTEXT_TOKENS=8192`. The live Ubuntu-Max Compose override selects `local` and `4096`.
+- The context limit includes system
   instructions, whole text turns, reply reservation and conservative safety headroom.
   The bound uses UTF-8 byte counts, **not** a model-specific tokenizer; oversized
   latest user turns and unsupported tools/multimodal payloads fail closed.
@@ -48,15 +48,32 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 ## Docker Compose on Ubuntu-Max
 
-Run from the project directory:
+Use `main` in `/home/matthewh/dev/pipecat-lan-private` for the live deployment. Check the effective `LITELLM_MODEL` before recreating the service from a different checkout.
 
 ```sh
-docker compose -f compose.yaml -f compose.ubuntu-max.yaml up -d --build
+docker compose -p pipecat-lan-private -f compose.yaml -f compose.ubuntu-max.yaml up -d --no-build --pull never --no-deps --wait pipecat
 docker compose -f compose.yaml -f compose.ubuntu-max.yaml ps
 docker compose -f compose.yaml -f compose.ubuntu-max.yaml logs -f pipecat
 ```
 
 The Ubuntu-Max override uses host networking, so there is no Docker `ports:` mapping; Pipecat binds directly to `10.0.0.30:8186`. Host mode preserves loopback model-service access and LAN-routable WebRTC ICE. The generic base Compose file maps only the UI/API TCP port to loopback.
+
+## Voice health
+
+`/status` confirms that the WebRTC listener is ready. To verify speech after
+an Ubuntu-Max reboot, replay a recording and listen for the returned WebRTC
+audio. For the LLM, check these loopback endpoints on Ubuntu-Max.
+
+```sh
+curl -fsS http://127.0.0.1:19888/health # Gyro-S
+curl -fsS http://127.0.0.1:19889/health # Qwen fallback through the shared relay
+curl -fsS http://127.0.0.1:19890/health # Qwen worker
+```
+
+See `/home/matthewh/dev/litellm-local-restore-20261116/README.md` for Qwen
+worker recovery and the separate ZONOS3 profile. To restore Pipecat's
+previous `tiny` settings, run
+`/home/matthewh/dev/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
 
 ## Live status (2026-10-26)
 
@@ -68,10 +85,7 @@ The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTT
 
 ## Known limits
 
-- The selected LiteLLM model is a **configurable generic group** (`tiny` by default).
-  It is not pinned to Bonsai or any provider; `tiny` currently includes cloud backends
-  and `tiny-fallback`. Provider cost/free-tier eligibility is **not verified**.
-- LiteLLM inbound chat authentication is not configured; the local gateway accepts the prototype no-auth request. Paid inference through tiny was approved by the owner and verified in synthetic sessions. The tiny group may select cloud backends, so recognized speech is sent to the selected provider.
+- The separate `tiny` canary may send recognized speech to a cloud backend. The Ubuntu-Max LAN profile uses the local model group.
 - Qwen3 VoiceDesign input/output format was confirmed by live WAV synthesis.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
 - Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
@@ -110,8 +124,7 @@ runs headless on gtx with the `x11-kiosk-prompt` profile:
   `face_presence/<host>/present` ON/OFF (binary_sensor, occupancy) over MQTT
   when its broker login is configured.
 
-Nothing in this repo changes for the integration; the bot keeps the hosted
-`tiny` LiteLLM group. The MacBook's avatar can also use this bot as its voice
+The kiosk uses the Ubuntu-Max LAN profile. The MacBook's avatar can also use this bot as its voice
 endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
 avatar session will contend.
