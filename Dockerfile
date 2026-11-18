@@ -10,7 +10,7 @@ RUN apt-get update \
 COPY requirements.lock.txt ./requirements.lock.txt
 RUN python -m pip install --no-cache-dir --requirement requirements.lock.txt
 
-COPY bot.py config.py hub_tts.py voice_policy.py voice_telemetry.py readiness.py ./
+COPY bot.py config.py hub_tts.py voice_policy.py voice_telemetry.py lan_transport.py raw_pcm_serializer.py raw_ws_control.py readiness.py ./
 USER 1000:1000
 
 ENTRYPOINT ["python", "bot.py"]

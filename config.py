@@ -92,3 +92,39 @@ class Settings:
             tts_instructions,
             context_tokens, reply_tokens, cooldown,
         )
+
+
+# Sample rates a Pi's ALSA `arecord`/`aplay` handle natively for S16LE mono.
+RAW_WS_SAMPLE_RATES = (8000, 16000, 22050, 24000, 44100, 48000)
+
+
+def sample_rate(name: str, default: int) -> int:
+    raw = os.getenv(name, str(default)).strip()
+    if not raw.isascii() or not raw.isdecimal() or int(raw) not in RAW_WS_SAMPLE_RATES:
+        raise ValueError(f"{name} must be one of {RAW_WS_SAMPLE_RATES}")
+    return int(raw)
+
+
+def flag(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "1" if default else "0").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be 0/1, true/false, yes/no or on/off")
+
+
+@dataclass(frozen=True)
+class WebSocketAudioSettings:
+    """Wire format for the `-t websocket` raw-PCM transport (S16LE mono both ways)."""
+    input_sample_rate: int
+    output_sample_rate: int
+    send_transcripts: bool
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            sample_rate("RAW_WS_INPUT_SAMPLE_RATE", 16000),
+            sample_rate("RAW_WS_OUTPUT_SAMPLE_RATE", 16000),
+            flag("RAW_WS_SEND_TRANSCRIPTS", True),
+        )

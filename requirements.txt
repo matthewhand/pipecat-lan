@@ -1,4 +1,4 @@
-pipecat-ai[runner,openai,webrtc,silero]==1.14.0
+pipecat-ai[runner,openai,webrtc,websocket,silero]==1.14.0
 pipecat-ai-small-webrtc-prebuilt==2.5.0
 python-dotenv>=1.0,<2
 pytest>=8,<10

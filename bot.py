@@ -10,6 +10,7 @@ logger.remove()
 logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
 
 from config import Settings
+from lan_transport import create_transport
 from hub_tts import HubWavTTSService
 from voice_policy import GuardedVoiceLLMService
 from voice_telemetry import VoiceTimingLogger
@@ -23,8 +24,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.runner.types import RunnerArguments
 from pipecat.services.openai.stt import OpenAISTTService
-from pipecat.transports.base_transport import TransportParams
-from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
 async def bot(runner_args: RunnerArguments):
@@ -35,10 +34,9 @@ async def bot(runner_args: RunnerArguments):
     cfg = Settings.from_env()
     logger.info("voice_session vad=silero stt_alias={} llm_group={} tts_model={}",
                 cfg.stt_model, cfg.llm_model, cfg.tts_model)
-    transport = SmallWebRTCTransport(
-        webrtc_connection=runner_args.webrtc_connection,
-        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
-    )
+    # -t webrtc: SmallWebRTC (browser/Playground). -t websocket: raw PCM on /ws-client
+    # for thin clients such as a Pi Zero; `control` answers ping/hello and sends events.
+    transport, control, enable_rtvi = create_transport(runner_args)
     stt = OpenAISTTService(
         api_key="local-stt-only", base_url=cfg.stt_url,
         settings=OpenAISTTService.Settings(model=cfg.stt_model),
@@ -67,7 +65,7 @@ async def bot(runner_args: RunnerArguments):
         user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
     )
     pipeline = Pipeline([
-        transport.input(), stt, user, llm, tts, VoiceTimingLogger(),
+        transport.input(), stt, *([control] if control else []), user, llm, tts, VoiceTimingLogger(),
         transport.output(), assistant
     ])
     worker = PipelineWorker(
@@ -75,6 +73,7 @@ async def bot(runner_args: RunnerArguments):
         name="lan-voice-prototype",
         params=PipelineParams(audio_out_sample_rate=24000, enable_metrics=True, enable_usage_metrics=False),
         processor_unusable_policy=ProcessorUnusablePolicy.END,
+        enable_rtvi=enable_rtvi,
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
