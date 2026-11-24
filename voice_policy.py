@@ -44,33 +44,39 @@ class BudgetReport:
     pruned_messages: int
 
 
-def _message_bound(message: dict[str, Any]) -> int:
+def _message_bound(message: dict[str, Any], *, allow_tools: bool = False) -> int:
     if not isinstance(message, dict):
         raise VoiceTurnRejected("Only text messages are supported")
-    if message.get("role") not in {"system", "developer", "user", "assistant"}:
+    role = message.get("role")
+    allowed_roles = {"system", "developer", "user", "assistant"} | ({"tool"} if allow_tools else set())
+    if role not in allowed_roles:
         raise VoiceTurnRejected("Unrecognised message role")
-    if set(message) - {"role", "content", "name"}:
+    allowed_keys = {"role", "content", "name"} | ({"tool_calls", "tool_call_id"} if allow_tools else set())
+    if set(message) - allowed_keys:
         raise VoiceTurnRejected("Tool calls and multimodal fields are unavailable")
     content = message.get("content")
-    if not isinstance(content, str):
+    if allow_tools and role == "assistant" and message.get("tool_calls") and content is None:
+        pass
+    elif not isinstance(content, str):
         raise VoiceTurnRejected("Only plain-text conversation content is supported")
     # Bound the entire serialised role/content/name envelope, including Unicode.
     return len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + PER_MESSAGE_OVERHEAD_TOKENS
 
 
 def bound_context(context: LLMContext, *, window: int = CONTEXT_WINDOW_TOKENS,
-                  reply: int = REPLY_TOKENS, system_instruction: str = "") -> BudgetReport:
+                  reply: int = REPLY_TOKENS, system_instruction: str = "",
+                  allow_tools: bool = False) -> BudgetReport:
     if not (2048 <= window <= CONTEXT_WINDOW_TOKENS and 32 <= reply <= REPLY_TOKENS):
         raise VoiceTurnRejected("Invalid bounded context or reply limit")
     messages = list(context.get_messages())
     if not messages or len(messages) > MAX_HISTORY_MESSAGES * 50:
         raise VoiceTurnRejected("Invalid conversation history")
-    # No tool schemas, assistant tool messages or attached files in P0.5.
-    if context.tools is not NOT_GIVEN or context.tool_choice is not NOT_GIVEN:
+    # No tool schemas, assistant tool messages or attached files unless allow_tools is enabled.
+    if not allow_tools and (context.tools is not NOT_GIVEN or context.tool_choice is not NOT_GIVEN):
         raise VoiceTurnRejected("Tool schemas are unsupported by bounded voice mode")
 
     # Reject unsupported content anywhere, even if later pruning might hide it.
-    bound = [_message_bound(m) for m in messages]
+    bound = [_message_bound(m, allow_tools=allow_tools) for m in messages]
     instruction_bytes = len(system_instruction.encode("utf-8"))
     fixed_cost = instruction_bytes + PER_MESSAGE_OVERHEAD_TOKENS + reply + TOKENIZER_SAFETY_TOKENS
     budget = window - fixed_cost
@@ -117,7 +123,7 @@ def bound_context(context: LLMContext, *, window: int = CONTEXT_WINDOW_TOKENS,
 
     keep_set = set(keep)
     trimmed = [msg for i, msg in enumerate(messages) if i in keep_set]
-    total = fixed_cost + sum(_message_bound(m) for m in trimmed)
+    total = fixed_cost + sum(_message_bound(m, allow_tools=allow_tools) for m in trimmed)
     if total > window or len(trimmed) > MAX_HISTORY_MESSAGES:
         raise VoiceTurnRejected("Conversation context exceeded safe budget")
 
@@ -143,7 +149,8 @@ class GuardedVoiceLLMService(OpenAILLMService):
     """Streaming LiteLLM client: one in-flight request, zero SDK retries."""
 
     def __init__(self, *, context_tokens: int = CONTEXT_WINDOW_TOKENS,
-                 reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60, **kwargs):
+                 reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60,
+                 allow_tools: bool = False, **kwargs):
         if not (2048 <= context_tokens <= CONTEXT_WINDOW_TOKENS and
                 32 <= reply_tokens <= REPLY_TOKENS and
                 30 <= cooldown_seconds <= 300):
@@ -151,6 +158,7 @@ class GuardedVoiceLLMService(OpenAILLMService):
         self._context_tokens = context_tokens
         self._reply_tokens = reply_tokens
         self._cooldown_seconds = cooldown_seconds
+        self._allow_tools = allow_tools
         super().__init__(retry_on_timeout=False, **kwargs)
         # OpenAI Python SDK normally retries failed requests twice by default.
         # Pipecat must not amplify provider/LiteLLM 429s.
@@ -184,7 +192,8 @@ class GuardedVoiceLLMService(OpenAILLMService):
             try:
                 bound_context(
                     context, window=self._context_tokens, reply=self._reply_tokens,
-                    system_instruction=self._settings.system_instruction or ""
+                    system_instruction=self._settings.system_instruction or "",
+                    allow_tools=self._allow_tools,
                 )
             except VoiceTurnRejected:
                 return await self._reject("Voice conversation exceeded bounded context or contains unsupported content")

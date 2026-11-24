@@ -12,8 +12,11 @@ logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
 from config import Settings
 from lan_transport import create_transport
 from hub_tts import HubWavTTSService
+from vision_tool import LOOK_SCHEMA, VisionTool, make_litellm_vision_call
 from voice_policy import GuardedVoiceLLMService
 from voice_telemetry import VoiceTimingLogger
+
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
@@ -41,27 +44,41 @@ async def bot(runner_args: RunnerArguments):
         api_key="local-stt-only", base_url=cfg.stt_url,
         settings=OpenAISTTService.Settings(model=cfg.stt_model),
     )
+    has_vision = bool(control and getattr(control, "image_store", None) is not None)
+    system_instruction = (
+        "You are a concise voice assistant. Reply briefly in natural spoken "
+        "language, without verbose formatting. You may use cloud models "
+        "only through the locally hosted LiteLLM routing gateway."
+    )
+    if has_vision:
+        system_instruction += " When the user asks what you can see or about their surroundings, call the look tool."
     llm = GuardedVoiceLLMService(
         api_key=cfg.llm_key, base_url=cfg.llm_url,
         context_tokens=cfg.llm_context_tokens,
         reply_tokens=cfg.llm_reply_tokens,
         cooldown_seconds=cfg.llm_429_cooldown_seconds,
+        allow_tools=has_vision,
         settings=GuardedVoiceLLMService.Settings(
             model=cfg.llm_model,
-            system_instruction=(
-                "You are a concise voice assistant. Reply briefly in natural spoken "
-                "language, without verbose formatting. You may use cloud models "
-                "only through the locally hosted LiteLLM routing gateway."
-            ),
+            system_instruction=system_instruction,
             max_completion_tokens=cfg.llm_reply_tokens,
         ),
     )
+    tools = ToolsSchema(standard_tools=[LOOK_SCHEMA]) if has_vision else None
+    if has_vision:
+        vision_model = os.getenv("VISION_MODEL", "vision").strip() or "vision"
+        vision_tool = VisionTool(
+            control.image_store,
+            vision_call=make_litellm_vision_call(base_url=cfg.llm_url, api_key=cfg.llm_key, model=vision_model),
+            request_image=lambda: control.send({"type": "request_image"}),
+        )
+        llm.register_function("look", vision_tool.handle_look)
     tts = HubWavTTSService(
         base_url=cfg.hub_url, model=cfg.tts_model,
         voice=cfg.tts_voice, instructions=cfg.tts_instructions,
     )
     user, assistant = LLMContextAggregatorPair(
-        LLMContext(),
+        LLMContext(tools=tools) if tools else LLMContext(),
         user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
     )
     pipeline = Pipeline([
