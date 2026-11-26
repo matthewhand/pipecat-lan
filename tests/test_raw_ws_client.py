@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import wave
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -93,3 +94,259 @@ def test_round_trip_against_fake_server(tmp_path):
         assert w.getframerate() == 16000
         assert w.getnchannels() == 1
         assert w.getnframes() == 1600
+
+
+class FakeSocket:
+    def __init__(self):
+        self.incoming = asyncio.Queue()
+        self.sent = asyncio.Queue()
+        self.reading = asyncio.Queue()
+
+    async def send(self, message):
+        self.sent.put_nowait(message)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        self.reading.put_nowait(None)
+        message = await self.incoming.get()
+        if message is None:
+            raise StopAsyncIteration
+        return message
+
+
+def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
+    async def scenario():
+        first, second = FakeSocket(), FakeSocket()
+        sockets = iter((first, second))
+        reads = asyncio.Queue()
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            yield next(sockets)
+
+        def read_in_executor(executor, function, size):
+            result = asyncio.get_running_loop().create_future()
+            reads.put_nowait(result)
+            return result
+
+        monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
+        monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", read_in_executor)
+        task = asyncio.create_task(raw_ws_client.run_stdin("ws://fixture", reconnect=True))
+        try:
+            assert json.loads(await first.sent.get())["type"] == "hello"
+            await first.reading.get()
+            (await reads.get()).set_result(b"before-ready")
+            pending = await reads.get()
+            assert first.sent.empty()
+            first.incoming.put_nowait('{"type":"ready"}')
+            await first.reading.get()
+            pending.set_result(b"read-started-before-ready")
+            (await reads.get()).set_result(b"fresh-first")
+            pending = await reads.get()
+            assert await first.sent.get() == b"fresh-first"
+
+            first.incoming.put_nowait(None)
+            assert json.loads(await second.sent.get())["type"] == "hello"
+            await second.reading.get()
+            assert second.sent.empty()
+            second.incoming.put_nowait('{"type":"ready"}')
+            await second.reading.get()
+            pending.set_result(b"read-started-on-first-socket")
+            (await reads.get()).set_result(b"fresh-second")
+            pending = await reads.get()
+            assert await second.sent.get() == b"fresh-second"
+            assert second.sent.empty()
+            pending.set_result(b"")
+            await task
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(asyncio.wait_for(scenario(), 4))
+
+
+def test_interrupt_discards_unplayed_speaker_buffer_and_next_reply_plays(monkeypatch):
+    class BufferedPlayer:
+        def __init__(self):
+            self.stdin = self
+            self.queued = []
+            self.written = asyncio.Event()
+            self.returncode = None
+            self.reaped = False
+
+        def write(self, data):
+            self.queued.append(data)
+            self.written.set()
+
+        async def drain(self):
+            await asyncio.Future()
+
+        def kill(self):
+            self.queued.clear()
+            self.returncode = -9
+
+        async def wait(self):
+            assert self.returncode is not None
+            self.reaped = True
+            return self.returncode
+
+    async def scenario():
+        ws = FakeSocket()
+        players = asyncio.Queue()
+
+        async def start(*args, **kwargs):
+            assert args[0] == "aplay"
+            player = BufferedPlayer()
+            players.put_nowait(player)
+            return player
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        sink = raw_ws_client.SpeakerSink("fixture-device", 16000)
+        state = {"rate": 16000, "first_audio_at": None, "received_audio_bytes": 0,
+                 "last_rx_at": None, "transcripts": []}
+        receiver = asyncio.create_task(raw_ws_client._receiver(ws, sink, state))
+        try:
+            ws.incoming.put_nowait(b"old-1")
+            first = await players.get()
+            await first.written.wait()
+            assert first.queued == [b"old-1"]
+            ws.incoming.put_nowait(b"old-2")
+            ws.incoming.put_nowait('{"type":"interrupt"}')
+            ws.incoming.put_nowait(b"new-audio")
+            second = await players.get()
+            await second.written.wait()
+            assert first.queued == []
+            assert first.reaped
+            assert second.queued == [b"new-audio"]
+            ws.incoming.put_nowait(None)
+            await receiver
+        finally:
+            receiver.cancel()
+            await asyncio.gather(receiver, return_exceptions=True)
+            await sink.interrupt()
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
+
+
+def test_disconnect_finishes_player_cleanup_if_receiver_is_cancelled(monkeypatch):
+    async def scenario():
+        spawning = asyncio.Event()
+        finish_spawn = asyncio.Event()
+        reaped = asyncio.Event()
+
+        class Player:
+            returncode = None
+
+            def kill(self):
+                self.returncode = -9
+
+            async def wait(self):
+                assert self.returncode == -9
+                reaped.set()
+
+        async def start(*args, **kwargs):
+            spawning.set()
+            await finish_spawn.wait()
+            return Player()
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        sink = raw_ws_client.SpeakerSink("fixture-device", 16000)
+        sink.write(b"old-audio")
+        await spawning.wait()
+        interrupt = asyncio.create_task(sink.interrupt())
+        await asyncio.sleep(0)
+        interrupt.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await interrupt
+        finish_spawn.set()
+        await sink.interrupt()
+        assert reaped.is_set()
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
+
+
+def test_capture_drops_oldest_chunk_without_blocking(monkeypatch):
+    async def scenario():
+        capture = raw_ws_client.CaptureQueue(max_chunks=2)
+        capture.epoch = object()
+        chunks = iter((b"oldest", b"older", b"newest"))
+        reading = asyncio.Event()
+
+        async def read(executor, function, size):
+            chunk = next(chunks, None)
+            if chunk is not None:
+                return chunk
+            reading.set()
+            return b""
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", read)
+        task = asyncio.create_task(raw_ws_client._stdin_reader(capture, 640))
+        await reading.wait()
+        assert await capture.queue.get() == b"older"
+        assert await capture.queue.get() == b"newest"
+        assert await capture.queue.get() is None
+        await task
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
+
+
+def test_slow_player_exit_blocks_overlap_and_allows_later_audio(monkeypatch):
+    async def scenario():
+        players = asyncio.Queue()
+
+        class Player:
+            def __init__(self):
+                self.stdin = self
+                self.queued = []
+                self.written = asyncio.Event()
+                self.killed = asyncio.Event()
+                self.exited = asyncio.Event()
+                self.returncode = None
+
+            def write(self, data):
+                self.queued.append(data)
+                self.written.set()
+
+            async def drain(self):
+                pass
+
+            def kill(self):
+                self.queued.clear()
+                self.killed.set()
+
+            async def wait(self):
+                await self.exited.wait()
+                self.returncode = -9
+
+        async def start(*args, **kwargs):
+            player = Player()
+            players.put_nowait(player)
+            return player
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        monkeypatch.setattr(raw_ws_client, "SPEAKER_STOP_SECONDS", 0.01)
+        sink = raw_ws_client.SpeakerSink("fixture-device", 16000)
+        sink.write(b"old")
+        first = await players.get()
+        await first.written.wait()
+        try:
+            await sink.interrupt()
+            assert first.killed.is_set()
+            sink.write(b"must-drop")
+            assert players.empty()
+        finally:
+            first.exited.set()
+            await sink.interrupt()
+        sink.write(b"new")
+        second = await players.get()
+        try:
+            await second.written.wait()
+            assert second.queued == [b"new"]
+        finally:
+            second.exited.set()
+            await sink.interrupt()
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
