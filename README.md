@@ -121,8 +121,8 @@ avatar session will contend.
 
 A single-core Pi Zero W cannot run WebRTC, so `-t websocket` serves the same
 voice pipeline (Silero VAD, Faster-Whisper STT, LiteLLM, Qwen3 TTS) over a plain
-WebSocket with headerless PCM. The client only pipes `arecord` up and `aplay`s
-what comes back. Run it as a **separate process on its own port**; the `:8186`
+WebSocket with headerless PCM. The reference client reads `arecord` output
+and can manage an `aplay` player for interruptible playback. Run it as a **separate process on its own port**; the `:8186`
 WebRTC/Playground service is unchanged.
 
 ```sh
@@ -203,12 +203,17 @@ Server → client events, sent unprompted:
 ```sh
 # Pi: LifeCam mic -> pipecat-lan -> BTS-06 over BlueALSA, reconnecting forever
 arecord -q -D plughw:0,0 -f S16_LE -r 16000 -c 1 -t raw \
-  | python3 clients/raw_ws_client.py ws://10.0.0.30:8187/ws-client --stdin --reconnect --out - \
-  | aplay -q -f S16_LE -r 16000 -c 1 -t raw -D bluealsa:DEV=00:5A:5A:A6:02:86,PROFILE=a2dp
+  | python3 clients/raw_ws_client.py ws://10.0.0.30:8187/ws-client --stdin --reconnect \
+      --speaker-device bluealsa:DEV=00:5A:5A:A6:02:86,PROFILE=a2dp
 
 # One-shot check from any LAN host (16-bit mono WAV at the input rate):
 python3 clients/raw_ws_client.py ws://10.0.0.30:8187/ws-client --wav question.wav --out reply.wav --out-wav
 ```
+
+On each connection, stdin audio is forwarded only after the server sends
+`ready`. Managed speaker playback drops buffered PCM on interruption and
+reconnect. With `--out -` or a file, PCM already sent to the output cannot
+be recalled.
 
 Events go to stderr as JSON lines. A one-shot run ends with a `client_summary`
 line giving bytes sent and received, seconds of reply audio, transcripts and
