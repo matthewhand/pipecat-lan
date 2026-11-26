@@ -31,6 +31,7 @@ import websockets
 from websockets.exceptions import WebSocketException
 
 PING_SECONDS = 10
+SPEAKER_STOP_SECONDS = 3
 
 
 def read_wav_pcm(path) -> tuple[bytes, int]:
@@ -103,6 +104,10 @@ class SpeakerSink(AudioSink):
         self._flushing = None
 
     def write(self, data: bytes):
+        if self._flushing is not None:
+            if not self._flushing.done():
+                return
+            self._finish_flush()
         if self._worker is None:
             self._worker = asyncio.create_task(self._play())
         elif self._worker.done():
@@ -122,11 +127,12 @@ class SpeakerSink(AudioSink):
                 player.stdin.write(await self._queue.get())
                 await player.stdin.drain()
         finally:
+            # Startup may finish after the playback task has been cancelled.
             player = await startup
             if player.returncode is None:
                 with suppress(ProcessLookupError):
                     player.kill()
-            await asyncio.wait_for(player.wait(), 3)
+            await player.wait()
 
     async def interrupt(self):
         while not self._queue.empty():
@@ -136,9 +142,19 @@ class SpeakerSink(AudioSink):
         if self._flushing is None:
             self._worker.cancel()
             self._flushing = asyncio.gather(self._worker, return_exceptions=True)
-        result, = await asyncio.shield(self._flushing)
+        try:
+            await asyncio.wait_for(asyncio.shield(self._flushing), SPEAKER_STOP_SECONDS)
+        except asyncio.TimeoutError:
+            # Keep reaping in the background. Do not start a second player
+            # while the old process may still own the device.
+            log_event({"type": "speaker_warning", "detail": "player shutdown timed out"})
+            return
+        self._finish_flush()
+
+    def _finish_flush(self):
+        result, = self._flushing.result()
         self._worker = self._flushing = None
-        if isinstance(result, Exception):
+        if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
             raise result
 
 

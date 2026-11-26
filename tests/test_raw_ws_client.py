@@ -291,3 +291,62 @@ def test_capture_drops_oldest_chunk_without_blocking(monkeypatch):
         await task
 
     asyncio.run(asyncio.wait_for(scenario(), 2))
+
+
+def test_slow_player_exit_blocks_overlap_and_allows_later_audio(monkeypatch):
+    async def scenario():
+        players = asyncio.Queue()
+
+        class Player:
+            def __init__(self):
+                self.stdin = self
+                self.queued = []
+                self.written = asyncio.Event()
+                self.killed = asyncio.Event()
+                self.exited = asyncio.Event()
+                self.returncode = None
+
+            def write(self, data):
+                self.queued.append(data)
+                self.written.set()
+
+            async def drain(self):
+                pass
+
+            def kill(self):
+                self.queued.clear()
+                self.killed.set()
+
+            async def wait(self):
+                await self.exited.wait()
+                self.returncode = -9
+
+        async def start(*args, **kwargs):
+            player = Player()
+            players.put_nowait(player)
+            return player
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        monkeypatch.setattr(raw_ws_client, "SPEAKER_STOP_SECONDS", 0.01)
+        sink = raw_ws_client.SpeakerSink("fixture-device", 16000)
+        sink.write(b"old")
+        first = await players.get()
+        await first.written.wait()
+        try:
+            await sink.interrupt()
+            assert first.killed.is_set()
+            sink.write(b"must-drop")
+            assert players.empty()
+        finally:
+            first.exited.set()
+            await sink.interrupt()
+        sink.write(b"new")
+        second = await players.get()
+        try:
+            await second.written.wait()
+            assert second.queued == [b"new"]
+        finally:
+            second.exited.set()
+            await sink.interrupt()
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
