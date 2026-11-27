@@ -84,6 +84,23 @@ See [current status](TODO-CURRENT-STATUS.md), [final validation and model/timing
 
 The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve is still disabled pending owner sign-in. Physical browser/phone microphone acceptance remains untested.
 
+## Opt-in ZONOS3 speech
+
+For an isolated profile, set `TTS_MODEL=zonos3_mini`, `TTS_VOICE=american_demo`,
+`TTS_INSTRUCTIONS=` and `TTS_HUB_BASE_URL=http://10.0.0.30:18086/v1`.
+Use the existing strictly pinned Vulkan instance for that endpoint.
+
+The deployed Mini worker caps each generation at 150 audio tokens. The Pipecat
+adapter splits long ZONOS text at word or punctuation boundaries and assembles
+resampled audio before playback. For WAVs near the observed cap, it discards the
+suspect piece and retries smaller text pieces. The same reply timeout covers
+the whole operation. If a piece fails or has no safe split, Pipecat reports a
+speech error. It starts playback only after the complete buffered reply is ready.
+Long replies can therefore take longer to start.
+
+Stop the isolated profile to roll back. Its settings can also use the original
+Qwen3 VoiceDesign model, hub URL and instructions.
+
 ## Known limits
 
 - The separate `tiny` canary may send recognized speech to a cloud backend. The Ubuntu-Max LAN profile uses the local model group.

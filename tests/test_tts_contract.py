@@ -230,3 +230,148 @@ def test_cancel_during_buffered_synthesis_does_not_create_late_audio(monkeypatch
         assert not svc.audio_context_available("cancelled-turn")
         assert response.closed
     asyncio.run(scenario())
+
+
+def test_zonos_split_keeps_words_utf8_and_punctuation():
+    text = (
+        "Meet Dr. Rivera by the north gate at 9.30 a.m. on Thursday, then take the blue box to the café. "
+        'The label says “déjà vu,” and the phone code is 007.'
+    )
+    pieces = hub_tts.split_zonos_text(text)
+    assert len(pieces) > 1
+    assert " ".join(pieces) == text
+    assert all(len(piece.encode()) <= hub_tts.ZONOS_SEGMENT_BYTES for piece in pieces)
+
+
+@pytest.mark.parametrize("fail_second", [False, True])
+def test_zonos_streams_ordered_wavs_and_reports_later_errors(monkeypatch, fail_second):
+    text = (
+        "I checked the front door, turned off the kitchen light, and left the porch lamp on for the delivery driver. "
+        "Please bring the envelope inside before it rains."
+    )
+    pieces = hub_tts.split_zonos_text(text)
+    requests = []
+    fixture = wav_fixture(rate=24000)
+
+    class SegmentSession(FakeSession):
+        def post(self, url, **kwargs):
+            requests.append(kwargs["json"])
+            status = 503 if fail_second and len(requests) == 2 else 200
+            return FakeResponse(fixture, status=status)
+
+    monkeypatch.setattr(hub_tts.aiohttp, "ClientSession",
+                        lambda **kwargs: SegmentSession(None, {}, **kwargs))
+    svc = HubWavTTSService(base_url="http://127.0.0.1:18086/v1",
+                          model="zonos3_mini", voice="american_demo")
+    svc.start_tts_usage_metrics = AsyncMock()
+
+    async def collect():
+        return [f async for f in svc.run_tts(text, "long-turn")]
+
+    frames = asyncio.run(collect())
+    assert len(pieces) == 2
+    assert [request["input"] for request in requests] == pieces
+    assert all(request["voice"] == "american_demo" for request in requests)
+    assert len(frames) == 3
+    assert isinstance(frames[0], TTSStartedFrame)
+    assert isinstance(frames[1], TTSAudioRawFrame)
+    assert frames[1].audio == hub_tts.wav_to_pcm(fixture)
+    if fail_second:
+        assert isinstance(frames[2], ErrorFrame)
+    else:
+        assert isinstance(frames[2], TTSAudioRawFrame)
+        assert frames[2].audio == hub_tts.wav_to_pcm(fixture)
+    svc.start_tts_usage_metrics.assert_awaited_once_with(text)
+
+
+def test_zonos_retries_near_native_cap_with_shorter_segments(monkeypatch):
+    text = "Check the side gate before leaving, then put the keys in the blue bowl."
+    requests = []
+    fixture = wav_fixture(rate=24000)
+    near_cap = io.BytesIO()
+    with wave.open(near_cap, "wb") as wav:
+        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+        wav.writeframes(b"\x01\x00" * 24000 * hub_tts.ZONOS_CAP_GUARD_SECONDS)
+
+    class SegmentSession(FakeSession):
+        def post(self, url, **kwargs):
+            requests.append(kwargs["json"]["input"])
+            data = near_cap.getvalue() if len(requests) == 1 else fixture
+            return FakeResponse(data)
+
+    monkeypatch.setattr(hub_tts.aiohttp, "ClientSession",
+                        lambda **kwargs: SegmentSession(None, {}, **kwargs))
+    svc = HubWavTTSService(base_url="http://127.0.0.1:18086/v1",
+                          model="zonos3_mini", voice="american_demo")
+    svc.start_tts_usage_metrics = AsyncMock()
+
+    async def collect():
+        return [f async for f in svc.run_tts(text, "cap-turn")]
+
+    frames = asyncio.run(collect())
+    assert requests[0] == text
+    assert len(requests) > 2
+    assert " ".join(requests[1:]) == text
+    assert isinstance(frames[0], TTSStartedFrame)
+    assert len(frames) == len(requests)
+    assert all(isinstance(frame, TTSAudioRawFrame) for frame in frames[1:])
+    assert all(frame.audio == hub_tts.wav_to_pcm(fixture) for frame in frames[1:])
+
+
+def test_zonos_starts_before_next_wav_and_cancels_its_request(monkeypatch):
+    async def scenario():
+        second_started = asyncio.Event()
+        first_audio = asyncio.Event()
+        requests = []
+        audio = wav_fixture(rate=24000)
+        responses = []
+
+        class WaitingContent:
+            async def iter_chunked(self, size):
+                assert first_audio.is_set()
+                second_started.set()
+                await asyncio.Event().wait()
+                yield b"unreachable"
+
+        class SegmentSession(FakeSession):
+            def post(self, url, **kwargs):
+                requests.append(kwargs["json"]["input"])
+                response = FakeResponse(audio)
+                if len(requests) == 2:
+                    response.content = WaitingContent()
+                responses.append(response)
+                return response
+
+        monkeypatch.setattr(
+            hub_tts.aiohttp, "ClientSession",
+            lambda **kwargs: SegmentSession(None, {}, **kwargs),
+        )
+        svc = HubWavTTSService(
+            base_url="http://127.0.0.1:18086/v1",
+            model="zonos3_mini", voice="american_demo",
+        )
+        text = (
+            "I found the garden notebook beside the blue chair, and the contact number is written on the first page. "
+            "Please take the notebook with you, close the garden door quietly, and wait beside the open window. "
+            "Before you leave, switch off the lamp and check that the cat is inside the house."
+        )
+        assert len(hub_tts.split_zonos_text(text)) == 3
+        heard = []
+
+        async def collect():
+            async for frame in svc.run_tts(text, "interrupted-turn"):
+                heard.append(frame)
+                if isinstance(frame, TTSAudioRawFrame):
+                    first_audio.set()
+
+        task = asyncio.create_task(collect())
+        await asyncio.wait_for(second_started.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(requests) == 2
+        assert all(response.closed for response in responses)
+        assert [type(frame) for frame in heard] == [TTSStartedFrame, TTSAudioRawFrame]
+        assert svc._stop_frame_timeout_s > hub_tts.SYNTHESIS_TIMEOUT_SECONDS
+
+    asyncio.run(scenario())
