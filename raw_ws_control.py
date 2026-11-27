@@ -18,14 +18,17 @@ from collections.abc import Awaitable, Callable
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    EndFrame,
     Frame,
     InputTransportMessageFrame,
+    StopFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from client_admission import ClientAdmission
 from vision_tool import ImageStore, parse_image_message
 
 PROTOCOL_VERSION = 1
@@ -41,18 +44,33 @@ def control_reply(
     input_sample_rate: int,
     output_sample_rate: int,
     image_store: ImageStore | None = None,
+    admission: ClientAdmission | None = None,
 ) -> dict:
     """Return the server's reply to one client JSON control message."""
     kind = message.get("type")
     if kind == "ping":
         return {"type": "pong", "id": message.get("id"), "server_time": time.time()}
     if kind == "hello":
-        return {
+        reply = {
             "type": "ready",
             "protocol": PROTOCOL_VERSION,
             "input": _audio(input_sample_rate),
             "output": _audio(output_sample_rate),
         }
+        if admission is not None:
+            admitted, session = admission.admit(message.get("client"))
+            if not admitted:
+                return {
+                    "type": "error", "code": "busy", "for": "hello",
+                    "detail": "another voice session is active; wait and reconnect",
+                    "active_client": session,
+                }
+            reply["session"] = session
+        return reply
+    if kind == "bye":
+        if admission is not None:
+            admission.release(str(message.get("client") or "")[:64])
+        return {"type": "bye"}
     if kind == "image":
         if image_store is None:
             return {"type": "error", "code": "not_implemented", "for": "image",
@@ -79,22 +97,33 @@ _SPEAKING_EVENTS = {
 
 class RawWSControlProcessor(FrameProcessor):
     def __init__(self, send: Send, *, input_sample_rate: int, output_sample_rate: int,
-                 send_transcripts: bool = True, image_store: ImageStore | None = None, **kwargs):
+                 send_transcripts: bool = True, image_store: ImageStore | None = None,
+                 admission: ClientAdmission | None = None, **kwargs):
         super().__init__(**kwargs)
         self.send = send
         self.image_store = image_store
+        self.admission = admission
         self._send = send
         self._rates = dict(input_sample_rate=input_sample_rate,
                            output_sample_rate=output_sample_rate)
         self._send_transcripts = send_transcripts
         self._speaking = {"user": False, "bot": False}
+        self._session: str | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
+        if isinstance(frame, (EndFrame, StopFrame)) and self.admission and self._session:
+            self.admission.release(self._session)
+            self._session = None
+
         if isinstance(frame, InputTransportMessageFrame):
             if isinstance(frame.message, dict):
-                await self._send(control_reply(frame.message, **self._rates, image_store=self.image_store))
+                reply = control_reply(frame.message, **self._rates,
+                                      image_store=self.image_store, admission=self.admission)
+                if reply["type"] == "ready" and "session" in reply:
+                    self._session = reply["session"]
+                await self._send(reply)
             return
 
         if isinstance(frame, TranscriptionFrame) and self._send_transcripts and frame.text.strip():
