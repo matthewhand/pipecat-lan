@@ -26,13 +26,13 @@ def test_local_only_urls():
     assert local_url("http://127.0.0.1:8000/v1", "test")
     assert local_url("http://10.0.0.30:8000/v1", "test")
 
-def test_default_litellm_slug_is_tiny():
+def test_default_litellm_slug_is_bonsai():
     with patch.dict(os.environ, {
         "LITELLM_API_KEY": "fictional-local-client",
         "TTS_INSTRUCTIONS": "A warm voice",
     }, clear=True):
         cfg = Settings.from_env()
-    assert cfg.llm_model == "tiny"
+    assert cfg.llm_model == "bonsai"
 
 
 @pytest.mark.parametrize("role", ["tiny", "small", "delegation", "bonsai", "vision", "new-role-v2", "my_role.4", "test/group"])
@@ -81,8 +81,20 @@ def test_tiny_routing_configuration():
         cfg = Settings.from_env()
     assert cfg.llm_model == "tiny"
     assert cfg.llm_url == "http://127.0.0.1:8000/v1"
-    assert cfg.stt_url == "http://127.0.0.1:9002/v1"
+    assert cfg.stt_url == "http://127.0.0.1:18083/v1"
     assert cfg.hub_url == "http://127.0.0.1:18081/v1"
+
+
+def test_local_profile_defaults_use_benchmarked_models():
+    with patch.dict(os.environ, {
+        "LITELLM_API_KEY": "fictional-client-key",
+        "TTS_INSTRUCTIONS": "A gentle narrator",
+    }, clear=True):
+        cfg = Settings.from_env()
+    assert cfg.llm_model == "bonsai"
+    assert cfg.stt_model == "nemotron-asr"
+    assert cfg.stt_url == "http://127.0.0.1:18083/v1"
+    assert cfg.tts_model == "qwen3-vd"
 
 
 def test_voice_design_instruction_required():

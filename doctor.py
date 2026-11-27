@@ -9,7 +9,7 @@ from config import local_url
 load_dotenv(override=False)
 SERVICES = (
     ("LiteLLM", "LITELLM_BASE_URL", "http://127.0.0.1:8000/v1", "/models"),
-    ("Whisper", "STT_BASE_URL", "http://127.0.0.1:9002/v1", "/../health"),
+    ("Whisper", "STT_BASE_URL", "http://127.0.0.1:18083/v1", "/../health"),
     ("audio.cpp ASR", "ASR_HUB_BASE_URL", "http://127.0.0.1:18080/v1", "/models"),
     ("audio.cpp TTS", "TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1", "/models"),
 )

@@ -71,9 +71,9 @@ class Settings:
     @classmethod
     def from_env(cls):
         llm = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
-        stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:9002/v1"), "STT_BASE_URL")
+        stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:18083/v1"), "STT_BASE_URL")
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
-        model = model_slug(os.getenv("LITELLM_MODEL", "tiny"))
+        model = model_slug(os.getenv("LITELLM_MODEL", "bonsai"))
         key = os.getenv("LITELLM_API_KEY", "").strip()
         if not key:
             raise ValueError("LITELLM_API_KEY must be supplied locally (never committed); authentication mode requires verification")
@@ -90,7 +90,7 @@ class Settings:
             raise ValueError("Voice LLM context too small for output and safety reserves")
         return cls(
             llm, model, key, stt,
-            os.getenv("STT_MODEL", "whisper-1").strip(),
+            os.getenv("STT_MODEL", "nemotron-asr").strip(),
             hub, tts_model,
             os.getenv("TTS_VOICE", "").strip(),
             tts_instructions,
