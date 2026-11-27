@@ -13,6 +13,14 @@ def test_ubuntu_max_override_uses_benchmarked_local_profile():
     assert "TTS_MODEL: qwen3-vd" in override
 
 
+def test_dockerfile_copies_every_runtime_module():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    for module in ("bot.py", "client_admission.py", "config.py", "hub_tts.py",
+                   "lan_transport.py", "raw_pcm_serializer.py", "raw_ws_control.py",
+                   "readiness.py", "vision_tool.py", "voice_policy.py", "voice_telemetry.py"):
+        assert module in dockerfile, module
+
+
 def test_single_service_keeps_smallwebrtc_on_lan_port():
     compose = (ROOT / "compose.yaml").read_text()
     override = (ROOT / "compose.ubuntu-max.yaml").read_text()
