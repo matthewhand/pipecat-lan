@@ -4,7 +4,8 @@ Status: running LAN prototype; unauthenticated and intended only for the trusted
 
 ## Data path
 
-Browser <-> SmallWebRTC Pipecat
+Browser <-> SmallWebRTC Pipecat (`-t webrtc`, :8186)
+Thin client (Pi) <-> raw-PCM WebSocket Pipecat (`-t websocket`, e.g. :8187; see below)
  -> local Faster-Whisper :9002 (/v1/audio/transcriptions)
  -> local LiteLLM :8000 (/v1/chat/completions, `local` on Ubuntu-Max;
     Gyro-S is preferred and Qwen3.8-27B is the fallback)
@@ -129,7 +130,6 @@ endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
 avatar session will contend.
 
-
 ## Tiny latency canary on Ubuntu-Max
 
 The canary runs from this checkout as Compose project `pipecat-tiny-canary`.
@@ -160,3 +160,124 @@ On 13 November 2026 (AEDT), the local route passed two sequential turns and
 one after reconnect. First audio after input was 3.442, 5.401 and 3.161 seconds.
 The first shared-route turn hit the 12-second LLM deadline before first token
 with effectively zero Pipecat queue wait. This is a small synthetic sample.
+
+## WebSocket raw-audio transport (thin clients, e.g. Pi Zero W)
+
+A single-core Pi Zero W cannot run WebRTC, so `-t websocket` serves the same
+voice pipeline (Silero VAD, Faster-Whisper STT, LiteLLM, Qwen3 TTS) over a plain
+WebSocket with headerless PCM. The reference client reads `arecord` output
+and can manage an `aplay` player for interruptible playback. Run it as a **separate process on its own port**; the `:8186`
+WebRTC/Playground service is unchanged.
+
+```sh
+# Host venv (loopback services, LAN-reachable socket):
+.venv/bin/python bot.py -t websocket --host 10.0.0.30 --port 8187
+
+# Or from the existing image, with this checkout mounted read-only:
+docker run -d --rm --name pipecat-ws --network host --init --user 1000:1000 \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL \
+  --security-opt no-new-privileges:true --env-file .env \
+  -v "$PWD":/app:ro pipecat-lan:busy-retry-20261103 \
+  -t websocket --host 10.0.0.30 --port 8187
+```
+
+Endpoint: `ws://<host>:<port>/ws-client` (plain `ws://`; the runner banner prints
+`wss://` but serves no TLS). Like `:8186`, it is unauthenticated and meant only for
+the trusted LAN. The runner's `--ws-auth token` option can require a one-time token
+from `POST /start`. Every connection is its own voice session. A disconnect cancels
+that session, and reconnecting starts a fresh one with empty conversation context.
+
+### Message contract (protocol 1)
+
+**Binary frames carry audio in both directions.** The audio is headerless signed
+16-bit little-endian mono PCM (`s16le`). It has no WAV header, no framing and no
+timestamps.
+
+| Direction | Sample rate (env, default) | Notes |
+| --- | --- | --- |
+| client → server | `RAW_WS_INPUT_SAMPLE_RATE`, 16000 | Any chunk size up to 64 KiB. 20–100 ms (640–3200 bytes at 16 kHz) is typical. Stream continuously, including silence: server-side VAD decides when you stopped talking. A dangling odd byte is carried into the next frame. |
+| server → client | `RAW_WS_OUTPUT_SAMPLE_RATE`, 16000 | TTS audio, resampled from the pipeline's 24 kHz and paced at roughly real time in 40 ms chunks. Write it straight to `aplay -f S16_LE -r <rate> -c 1 -t raw`. |
+
+Allowed rates are 8000, 16000, 22050, 24000, 44100 and 48000.
+
+**Text frames** carry one JSON object with a string `type`. Text frames are limited
+to 1 MiB, and anything else is ignored.
+
+Client → server:
+
+| `type` | Fields | Server reply |
+| --- | --- | --- |
+| `hello` | optional `client`, `sample_rate` (informational) | `ready` |
+| `ping` | optional `id` (any JSON value) | `{"type":"pong","id":<same>,"server_time":<unix seconds>}` |
+| `image` | `jpeg_b64` (base64 JPEG), optional `prompt` | **Reserved** for the vision step. Today it replies `{"type":"error","code":"not_implemented","for":"image",...}` |
+| anything else | | `{"type":"error","code":"unknown_type","for":"<type>",...}` |
+
+`ready` describes the audio formats the server expects and sends:
+
+```json
+{"type":"ready","protocol":1,
+ "input":{"encoding":"s16le","sample_rate":16000,"channels":1},
+ "output":{"encoding":"s16le","sample_rate":16000,"channels":1}}
+```
+
+Server → client events, sent unprompted:
+
+| `type` | Meaning |
+| --- | --- |
+| `user_started_speaking` / `user_stopped_speaking` | VAD and turn detection saw speech start or end, one event per change |
+| `transcript` | `{"text": "...", "final": true}`, the recognised user utterance. Set `RAW_WS_SEND_TRANSCRIPTS=0` to stop sending it. |
+| `bot_started_speaking` / `bot_stopped_speaking` | TTS playback started or finished, server-side |
+| `interrupt` | Barge-in. Drop any reply audio you have buffered and not yet played. It is also sent when a new user turn starts. |
+
+### Keepalive and flaky WiFi
+
+- Uvicorn sends WebSocket protocol pings every 20 s and closes the connection if
+  no pong arrives within 20 s. A half-open connection, such as one left behind by
+  a WiFi drop, is therefore cancelled server-side within about 40 s. A clean close
+  or a TCP reset cancels it immediately.
+- Clients should also send protocol pings, or JSON `ping` messages, about every
+  10 s to detect dead links on their side, then reconnect with backoff and send
+  `hello` again. The reference client does all of this with `--reconnect`.
+
+### Reference client
+
+`clients/raw_ws_client.py` needs only Python 3.9+ and `websockets`
+(`sudo apt install python3-websockets` on Pi OS):
+
+```sh
+# Pi: LifeCam mic -> pipecat-lan -> BTS-06 over BlueALSA, reconnecting forever
+arecord -q -D plughw:0,0 -f S16_LE -r 16000 -c 1 -t raw \
+  | python3 clients/raw_ws_client.py ws://10.0.0.30:8187/ws-client --stdin --reconnect \
+      --speaker-device bluealsa:DEV=00:5A:5A:A6:02:86,PROFILE=a2dp
+
+# One-shot check from any LAN host (16-bit mono WAV at the input rate):
+python3 clients/raw_ws_client.py ws://10.0.0.30:8187/ws-client --wav question.wav --out reply.wav --out-wav
+```
+
+On each connection, stdin audio is forwarded only after the server sends
+`ready`. Managed speaker playback drops buffered PCM on interruption and
+reconnect. With `--out -` or a file, PCM already sent to the output cannot
+be recalled.
+
+Events go to stderr as JSON lines. A one-shot run ends with a `client_summary`
+line giving bytes sent and received, seconds of reply audio, transcripts and
+`first_audio_latency_s`, measured from the end of your speech to the first reply
+audio.
+
+## Readiness
+
+The Pipecat runner's `GET /status` response and Docker health check retain their existing liveness and transport discovery contracts. Clients evaluating the selected LLM route should query `GET /readiness` separately. Its `llm_backend_metadata` scope reports bounded metadata reachability for explicitly configured targets.
+
+Set `PIPECAT_READINESS_LLM_URLS` to a JSON array of up to four unique literal loopback HTTP API roots with explicit ports, for example `["http://127.0.0.1:19001/v1"]`. The path can be empty, `/` or `/v1`. Missing or invalid configuration returns HTTP 503 `unknown` and opens no connection. Only the configured endpoints receive a `GET` to their `/models` route, with no proxy, redirects, cookies, credentials or model requests.
+
+| Observation | HTTP | Status |
+| --- | --- | --- |
+| A configured target refuses, times out or returns invalid metadata | 503 | `unavailable` |
+| Every configured target returns valid metadata | 503 | `unknown` / `effective_route_unverified` |
+| A previous observation expired and another request is refreshing it | 503 | `stale` / `refresh_in_progress` |
+
+Individual dependencies can be reported `available` after valid metadata. A mixed pool is `unavailable` because its effective routing and fallback policy cannot be inferred from this list. Recovery refreshes individual observations from new metadata. Even an all-available list cannot verify which backend the selected LiteLLM group will use, so this endpoint does not return a route-ready result.
+
+Each target has an isolated client, a two-second whole-probe deadline and a 64 KiB identity-encoded response limit. A process-local five-second cache and a single refresh allow concurrent polls without a request storm. A cold poll waits for that bounded batch. During a refresh of expired data, concurrent polls receive `stale` with no old dependency claims. Responses are marked `Cache-Control: no-store`.
+
+This is a source-only contract. Runtime speech, recovered backends and the effective gateway route require separate verification.
