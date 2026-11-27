@@ -1,6 +1,6 @@
 services:
   pipecat:
-    image: pipecat-lan:busy-retry-20261103
+    image: pipecat-lan:consolidated-20261128
     build:
       context: .
       dockerfile: Dockerfile

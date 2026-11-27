@@ -14,10 +14,12 @@ services:
       - "8186"
     environment:
       LITELLM_BASE_URL: http://127.0.0.1:8000/v1
-      LITELLM_MODEL: local
+      LITELLM_MODEL: bonsai
       LLM_CONTEXT_TOKENS: "4096"
-      STT_BASE_URL: http://127.0.0.1:9002/v1
+      STT_BASE_URL: http://127.0.0.1:18083/v1
+      STT_MODEL: nemotron-asr
       TTS_HUB_BASE_URL: http://127.0.0.1:18081/v1
+      TTS_MODEL: qwen3-vd
     healthcheck:
       test:
         - CMD
