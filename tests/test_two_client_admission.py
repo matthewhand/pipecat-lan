@@ -8,7 +8,8 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
-from pipecat.frames.frames import InputTransportMessageFrame
+from pipecat.frames.frames import EndFrame, InputTransportMessageFrame
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.tests.utils import run_test
 
 from client_admission import ClientAdmission
@@ -131,3 +132,19 @@ def test_kiosk_browser_personas():
     assert kiosk.bye()["type"] == "bye"
     assert admission.active_client is None
     assert browser.hello()["type"] == "ready"
+
+
+def test_end_frame_releases_admitted_slot_without_a_bye():
+    admission = ClientAdmission()
+    kiosk = SyntheticClient("kiosk", admission)
+    asyncio.run(run_test(
+        kiosk.processor,
+        frames_to_send=[InputTransportMessageFrame(message={"type": "hello", "client": "kiosk"})],
+        expected_down_frames=[],
+    ))
+    assert kiosk.replies[-1]["type"] == "ready"
+
+    asyncio.run(kiosk.processor.process_frame(EndFrame(), FrameDirection.DOWNSTREAM))
+
+    assert admission.active_client is None
+    assert SyntheticClient("browser", admission).hello()["type"] == "ready"

@@ -10,10 +10,14 @@ from pipecat.frames.frames import OutputTransportMessageUrgentFrame
 from pipecat.runner.types import SmallWebRTCRunnerArguments, WebSocketRunnerArguments
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 
+from client_admission import ClientAdmission
 from config import WebSocketAudioSettings
 from raw_pcm_serializer import RawPCMSerializer
 from raw_ws_control import RawWSControlProcessor
 from vision_tool import ImageStore
+
+# One gate per runner process: a kiosk and a browser must not open two sessions.
+CLIENT_ADMISSION = ClientAdmission()
 
 
 class LanTransport(NamedTuple):
@@ -53,6 +57,7 @@ def create_transport(runner_args, ws_settings: WebSocketAudioSettings | None = N
             output_sample_rate=ws.output_sample_rate,
             send_transcripts=ws.send_transcripts,
             image_store=ImageStore(),
+            admission=CLIENT_ADMISSION,
         )
         return LanTransport(transport, control, False)
 

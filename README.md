@@ -145,7 +145,12 @@ runs headless on gtx with the `x11-kiosk-prompt` profile:
 The kiosk uses the Ubuntu-Max LAN profile. The MacBook's avatar can also use this bot as its voice
 endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
-avatar session will contend.
+avatar session will contend. The raw WebSocket transport now admits one voice
+client at a time: a second `hello` gets a `busy` error naming the active client,
+and the caller waits and reconnects after release. Re-`hello` from the admitted
+client is idempotent. Synthetic fixture coverage is in
+`tests/test_two_client_admission.py`; physical kiosk/browser acceptance is still
+a separate exercise.
 
 ## Tiny latency canary on Ubuntu-Max
 
@@ -224,8 +229,9 @@ Client → server:
 
 | `type` | Fields | Server reply |
 | --- | --- | --- |
-| `hello` | optional `client`, `sample_rate` (informational) | `ready` |
+| `hello` | `client` (session identity), optional `sample_rate` | `ready` with `session`, or `busy` error naming the active client |
 | `ping` | optional `id` (any JSON value) | `{"type":"pong","id":<same>,"server_time":<unix seconds>}` |
+| `bye` | `client` | `bye`, releasing the admitted slot |
 | `image` | `jpeg_b64` (base64 JPEG), optional `prompt` | **Reserved** for the vision step. Today it replies `{"type":"error","code":"not_implemented","for":"image",...}` |
 | anything else | | `{"type":"error","code":"unknown_type","for":"<type>",...}` |
 
