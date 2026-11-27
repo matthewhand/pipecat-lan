@@ -13,6 +13,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from config import WebSocketAudioSettings
 from raw_pcm_serializer import RawPCMSerializer
 from raw_ws_control import RawWSControlProcessor
+from vision_tool import ImageStore
 
 
 class LanTransport(NamedTuple):
@@ -51,6 +52,7 @@ def create_transport(runner_args, ws_settings: WebSocketAudioSettings | None = N
             input_sample_rate=ws.input_sample_rate,
             output_sample_rate=ws.output_sample_rate,
             send_transcripts=ws.send_transcripts,
+            image_store=ImageStore(),
         )
         return LanTransport(transport, control, False)
 
