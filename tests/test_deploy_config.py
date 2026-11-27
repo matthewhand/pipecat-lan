@@ -1,0 +1,22 @@
+"""Fixture-only checks for the single consolidated deploy configuration."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_ubuntu_max_override_uses_benchmarked_local_profile():
+    override = (ROOT / "compose.ubuntu-max.yaml").read_text()
+    assert "LITELLM_MODEL: bonsai" in override
+    assert "STT_BASE_URL: http://127.0.0.1:18083/v1" in override
+    assert "STT_MODEL: nemotron-asr" in override
+    assert "TTS_HUB_BASE_URL: http://127.0.0.1:18081/v1" in override
+    assert "TTS_MODEL: qwen3-vd" in override
+
+
+def test_single_service_keeps_smallwebrtc_on_lan_port():
+    compose = (ROOT / "compose.yaml").read_text()
+    override = (ROOT / "compose.ubuntu-max.yaml").read_text()
+    assert "image: pipecat-lan:consolidated-20261128" in compose
+    assert "- webrtc" in compose or "- -t" in compose
+    assert "--host" in override and "10.0.0.30" in override
+    assert '"8186"' in override
