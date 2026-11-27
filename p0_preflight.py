@@ -83,6 +83,14 @@ def inspect_route(config, role: str):
         require(len(reachable) <= 32, "unbounded LiteLLM fallback graph")
         reachable.append(group)
         pending.extend(str(x) for x in fallback_map.get(group, []))
+    configured_tpms = []
+    for group in reachable:
+        for entry in groups.get(group, []):
+            params = entry.get("litellm_params") or {}
+            tpm = params.get("tpm")
+            if type(tpm) is int and tpm > 0:
+                configured_tpms.append(tpm)
+    retries = router.get("num_retries")
     detail = {
         "role": role,
         "resolved": resolved,
@@ -90,10 +98,33 @@ def inspect_route(config, role: str):
         "member_counts": {g: len(groups.get(g, [])) for g in reachable},
         "config_found": bool(groups.get(resolved, [])),
         "fallback_exists": len(reachable) > 1,
+        "router_retries": retries if type(retries) is int and retries >= 0 else None,
+        "min_explicit_tpm": min(configured_tpms) if configured_tpms else None,
     }
     # Provider pricing cannot be established from static LiteLLM config, even
     # if the group is called "tiny" or provider names include ":free".
     return detail
+
+
+def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
+    """Report gateway retry/fallback and explicit TPM headroom without inference."""
+    warnings = []
+    retries = detail.get("router_retries")
+    if retries is not None:
+        warnings.append(
+            "ROUTER_RETRY_CAUTION: configured_router_retries=" + str(retries) +
+            " fallback_enabled=" + str(detail.get("fallback_exists", False)) +
+            "; Pipecat max_retries=0 does not disable gateway retry/fallback"
+        )
+    tpm = detail.get("min_explicit_tpm")
+    if tpm is not None and context_limit >= tpm:
+        warnings.append(
+            f"TPM_HEADROOM_CAUTION: configured_context_ceiling={context_limit} "
+            f"lowest_explicit_route_tpm={tpm}; full-context requests can approach/exceed minute quota"
+        )
+    elif tpm is None:
+        warnings.append("TPM_HEADROOM_UNKNOWN: reachable model TPM caps are not all explicitly configured")
+    return warnings
 
 
 def main():
@@ -111,6 +142,8 @@ def main():
     else:
         print("LITELLM_CONFIG_ROUTE CAUTION: role advertised at runtime but absent from static group map; check database aliases")
     print("BILLING_HOLD: LiteLLM may send requests to cloud providers; zero-cost eligibility of all selected/fallback members is UNVERIFIED")
+    for warning in route_warnings(detail, context_limit=int(os.getenv("LLM_CONTEXT_TOKENS", "8192"))):
+        print(warning)
 
     stt = fetch_json("http://127.0.0.1:9002/openapi.json")
     props = stt["components"]["schemas"]["Body_transcriptions_v1_audio_transcriptions_post"]

@@ -1,5 +1,5 @@
 """Synthetic model-group routing tests: no credentials, network or inference."""
-from p0_preflight import inspect_route
+from p0_preflight import inspect_route, route_warnings
 
 
 def synthetic_config(primary, fallback):
@@ -51,6 +51,25 @@ def test_dynamic_database_role_is_flagged_not_misrepresented_as_verified():
     )
     assert result["config_found"] is False
     assert result["member_counts"] == {"new-generic-role": 0}
+
+
+def test_inspect_route_reports_router_retries_and_explicit_tpm():
+    config = synthetic_config(["gemini/model"], ["openrouter/model"])
+    config["router_settings"]["num_retries"] = 2
+    config["model_list"][0]["litellm_params"]["tpm"] = 3000
+    result = inspect_route(config, "tiny")
+    assert result["router_retries"] == 2
+    assert result["min_explicit_tpm"] == 3000
+
+
+def test_route_warnings_flag_retry_and_tpm_headroom():
+    detail = {"router_retries": 2, "fallback_exists": True, "min_explicit_tpm": 3000}
+    warnings = route_warnings(detail, context_limit=8192)
+    assert any("ROUTER_RETRY_CAUTION" in line for line in warnings)
+    assert any("TPM_HEADROOM_CAUTION" in line for line in warnings)
+
+    unknown = route_warnings({**detail, "min_explicit_tpm": None}, context_limit=512)
+    assert any("TPM_HEADROOM_UNKNOWN" in line for line in unknown)
 
 
 def test_fallback_loop_is_bounded_without_infinite_iteration():
