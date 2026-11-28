@@ -35,7 +35,7 @@ VOICE_STYLE_RULE = (
 )
 LOOK_HINT = " When the user asks what you can see or about their surroundings, call the look tool."
 
-MAX_CLIENT_TOOLS = 32
+MAX_CLIENT_TOOLS = 64
 MAX_TOOL_SCHEMA_BYTES = 4096
 MAX_TOTAL_TOOL_BYTES = 48 * 1024
 MAX_INSTRUCTION_BYTES = 2000
