@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable
 from loguru import logger
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
-from pipecat.frames.frames import EndFrame, StopFrame
+from pipecat.frames.frames import CancelFrame, EndFrame, StopFrame
 from pipecat.processors.frameworks.rtvi import RTVIProcessor
 
 from vision_tool import LOOK_SCHEMA
@@ -264,7 +264,7 @@ class ClientToolRTVIProcessor(RTVIProcessor):
         self._bridge = bridge
 
     async def process_frame(self, frame, direction):
-        if isinstance(frame, (EndFrame, StopFrame)):
+        if isinstance(frame, (CancelFrame, EndFrame, StopFrame)):
             await self._bridge.cancel_all()
         await super().process_frame(frame, direction)
 

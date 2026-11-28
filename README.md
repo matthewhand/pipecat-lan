@@ -231,7 +231,7 @@ Client → server:
 | --- | --- | --- |
 | `hello` | `client` (session identity), optional `sample_rate` | `ready` with `session`, or `busy` error naming the active client |
 | `ping` | optional `id` (any JSON value) | `{"type":"pong","id":<same>,"server_time":<unix seconds>}` |
-| `bye` | `client` | `bye`, releasing the admitted slot |
+| `bye` | none required | `bye`, releasing only this connection's admitted slot |
 | `image` | `jpeg_b64` (base64 JPEG), optional `prompt` | **Reserved** for the vision step. Today it replies `{"type":"error","code":"not_implemented","for":"image",...}` |
 | anything else | | `{"type":"error","code":"unknown_type","for":"<type>",...}` |
 
@@ -258,9 +258,12 @@ Server → client events, sent unprompted:
   no pong arrives within 20 s. A half-open connection, such as one left behind by
   a WiFi drop, is therefore cancelled server-side within about 40 s. A clean close
   or a TCP reset cancels it immediately.
-- Clients should also send protocol pings, or JSON `ping` messages, about every
-  10 s to detect dead links on their side, then reconnect with backoff and send
-  `hello` again. The reference client does all of this with `--reconnect`.
+- Send JSON `ping` messages about every 10 s. They renew the calling connection's
+  raw-WS admission lease (`PIPECAT_ADMISSION_TTL_S`, default 300 s); WebSocket
+  protocol pings alone do not renew it. Reconnect with backoff and send `hello`
+  again after a disconnect. The reference client does this with `--reconnect`.
+- Admission is a raw-WS control handshake for cooperating clients, not
+  authentication or a server-side gate on binary audio. It does not apply to WebRTC.
 
 ### Reference client
 

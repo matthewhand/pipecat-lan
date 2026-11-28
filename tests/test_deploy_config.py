@@ -15,8 +15,8 @@ def test_ubuntu_max_override_uses_benchmarked_local_profile():
 
 def test_deploy_host_and_port_are_env_configurable():
     override = (ROOT / "compose.ubuntu-max.yaml").read_text()
-    assert "${PIPECAT_HOST:-10.0.0.30}" in override
-    assert "${PIPECAT_PORT:-8186}" in override
+    assert "PIPECAT_HOST: ${PIPECAT_HOST:-10.0.0.30}" in override
+    assert 'PIPECAT_PORT: "${PIPECAT_PORT:-8186}"' in override
 
 
 def test_healthcheck_covers_pipecat_stt_and_tts():

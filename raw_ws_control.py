@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    CancelFrame,
     EndFrame,
     Frame,
     InputTransportMessageFrame,
@@ -45,10 +46,13 @@ def control_reply(
     output_sample_rate: int,
     image_store: ImageStore | None = None,
     admission: ClientAdmission | None = None,
+    lease: tuple[str, int] | None = None,
 ) -> dict:
     """Return the server's reply to one client JSON control message."""
     kind = message.get("type")
     if kind == "ping":
+        if admission is not None and lease is not None:
+            admission.touch(*lease)
         return {"type": "pong", "id": message.get("id"), "server_time": time.time()}
     if kind == "hello":
         reply = {
@@ -58,7 +62,9 @@ def control_reply(
             "output": _audio(output_sample_rate),
         }
         if admission is not None:
-            admitted, session = admission.admit(message.get("client"))
+            client = message.get("client")
+            generation = lease[1] if lease else None
+            admitted, session = admission.admit(client or (lease[0] if lease else None), generation)
             if not admitted:
                 return {
                     "type": "error", "code": "busy", "for": "hello",
@@ -69,13 +75,8 @@ def control_reply(
             reply["generation"] = admission.generation
         return reply
     if kind == "bye":
-        if admission is not None:
-            generation = message.get("generation")
-            client = str(message.get("client") or "")[:64]
-            if type(generation) is int:
-                admission.release(client, generation)
-            else:
-                admission.release(client)
+        if admission is not None and lease is not None:
+            admission.release(*lease)
         return {"type": "bye"}
     if kind == "image":
         if image_store is None:
@@ -114,24 +115,23 @@ class RawWSControlProcessor(FrameProcessor):
                            output_sample_rate=output_sample_rate)
         self._send_transcripts = send_transcripts
         self._speaking = {"user": False, "bot": False}
-        self._session: str | None = None
-        self._generation: int | None = None
+        self._lease: tuple[str, int] | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
-        if isinstance(frame, (EndFrame, StopFrame)) and self.admission and self._session:
-            self.admission.release(self._session, self._generation)
-            self._session = None
-            self._generation = None
+        if isinstance(frame, (CancelFrame, EndFrame, StopFrame)) and self.admission and self._lease:
+            self.admission.release(*self._lease)
+            self._lease = None
 
         if isinstance(frame, InputTransportMessageFrame):
             if isinstance(frame.message, dict):
-                reply = control_reply(frame.message, **self._rates,
-                                      image_store=self.image_store, admission=self.admission)
+                reply = control_reply(frame.message, **self._rates, image_store=self.image_store,
+                                      admission=self.admission, lease=self._lease)
                 if reply["type"] == "ready" and "session" in reply:
-                    self._session = reply["session"]
-                    self._generation = reply.get("generation")
+                    self._lease = (reply["session"], reply["generation"])
+                elif reply["type"] == "bye":
+                    self._lease = None
                 await self._send(reply)
             return
 
