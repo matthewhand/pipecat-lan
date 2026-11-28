@@ -12,11 +12,14 @@ logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
 from config import Settings
 from lan_transport import create_transport
 from hub_tts import HubWavTTSService
-from vision_tool import LOOK_SCHEMA, VisionTool, make_litellm_vision_call
+from client_tools import (
+    ClientToolBridge, ClientToolRTVIProcessor, client_tool_timeout_s, session_llm_setup,
+)
+from vision_tool import VisionTool, make_litellm_vision_call
 from voice_policy import GuardedVoiceLLMService
 from voice_telemetry import VoiceTimingLogger
 
-from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.frames.frames import OutputTransportMessageUrgentFrame
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
@@ -45,13 +48,10 @@ async def bot(runner_args: RunnerArguments):
         settings=OpenAISTTService.Settings(model=cfg.stt_model),
     )
     has_vision = bool(control and getattr(control, "image_store", None) is not None)
-    system_instruction = (
-        "You are a concise voice assistant. Reply briefly in natural spoken "
-        "language, without verbose formatting. You may use cloud models "
-        "only through the locally hosted LiteLLM routing gateway."
-    )
-    if has_vision:
-        system_instruction += " When the user asks what you can see or about their surroundings, call the look tool."
+    # Issue #19: a WebRTC client may bring its own persona and tools in the
+    # session body; without them this is the legacy generic, tool-less prompt.
+    session = session_llm_setup(getattr(runner_args, "body", None), has_vision=has_vision)
+    system_instruction = session.system_instruction
     llm = GuardedVoiceLLMService(
         api_key=cfg.llm_key, base_url=cfg.llm_url,
         context_tokens=cfg.llm_context_tokens,
@@ -59,14 +59,14 @@ async def bot(runner_args: RunnerArguments):
         cooldown_seconds=cfg.llm_429_cooldown_seconds,
         busy_wait_seconds=cfg.llm_busy_wait_seconds,
         turn_timeout_seconds=cfg.llm_turn_timeout_seconds,
-        allow_tools=has_vision,
+        allow_tools=session.allow_tools,
         settings=GuardedVoiceLLMService.Settings(
             model=cfg.llm_model,
             system_instruction=system_instruction,
             max_completion_tokens=cfg.llm_reply_tokens,
         ),
     )
-    tools = ToolsSchema(standard_tools=[LOOK_SCHEMA]) if has_vision else None
+    tools = session.tools
     if has_vision:
         vision_model = os.getenv("VISION_MODEL", "vision").strip() or "vision"
         vision_tool = VisionTool(
@@ -75,6 +75,17 @@ async def bot(runner_args: RunnerArguments):
             request_image=lambda: control.send({"type": "request_image"}),
         )
         llm.register_function("look", vision_tool.handle_look)
+    rtvi_processor = None
+    if session.client_tool_names and enable_rtvi is not False:
+        # Forward each client tool call over RTVI and await the client's result.
+        bridge = ClientToolBridge(
+            lambda message: rtvi_processor.push_frame(OutputTransportMessageUrgentFrame(message=message)),
+            timeout_s=client_tool_timeout_s(),
+        )
+        rtvi_processor = ClientToolRTVIProcessor(bridge)
+        for name in session.client_tool_names:
+            llm.register_function(name, bridge.handle, timeout_secs=client_tool_timeout_s() + 5)
+        logger.info("voice_session client_tools={}", len(session.client_tool_names))
     tts = HubWavTTSService(
         base_url=cfg.hub_url, model=cfg.tts_model,
         voice=cfg.tts_voice, instructions=cfg.tts_instructions,
@@ -93,6 +104,7 @@ async def bot(runner_args: RunnerArguments):
         params=PipelineParams(audio_out_sample_rate=24000, enable_metrics=True, enable_usage_metrics=False),
         processor_unusable_policy=ProcessorUnusablePolicy.END,
         enable_rtvi=enable_rtvi,
+        rtvi_processor=rtvi_processor,
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)

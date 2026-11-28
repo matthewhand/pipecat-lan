@@ -1,0 +1,289 @@
+"""Client-supplied persona/tools for WebRTC sessions (issue #19). Offline."""
+import asyncio
+import functools
+import json
+
+import pytest
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.frames.frames import FunctionCallResultFrame
+
+import client_tools as ct
+
+
+def run_async(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **k):
+        return asyncio.run(fn(*a, **k))
+    return wrapper
+
+
+def tool(name, desc="does a thing", props=None):
+    return {"type": "function", "function": {
+        "name": name, "description": desc,
+        "parameters": {"type": "object", "properties": props or {}},
+    }}
+
+
+# ---- parsing and caps -------------------------------------------------------
+
+def test_no_body_means_no_client_config():
+    for body in (None, {}, {"voice_mode": "pipecat"}, "junk", []):
+        cfg = ct.parse_client_config(body)
+        assert cfg.instructions is None
+        assert cfg.tools == []
+
+
+def test_valid_tools_and_instructions_are_parsed():
+    body = {"voice_mode": "pipecat", "persona": "reachy",
+            "instructions": "  You are Reachy.  ",
+            "tools": [tool("get_mode"), tool("set_mode", props={"mode": {"type": "string"}})]}
+    cfg = ct.parse_client_config(body)
+    assert cfg.instructions == "You are Reachy."
+    assert [t.name for t in cfg.tools] == ["get_mode", "set_mode"]
+    assert cfg.tools[1].properties == {"mode": {"type": "string"}}
+    assert cfg.tools[0].required == []
+
+
+def test_bare_function_objects_are_accepted():
+    cfg = ct.parse_client_config({"tools": [{"name": "get_mode", "description": "x",
+                                             "parameters": {"type": "object", "properties": {}}}]})
+    assert [t.name for t in cfg.tools] == ["get_mode"]
+
+
+def test_invalid_entries_are_dropped_individually():
+    body = {"tools": [
+        "nope", {"type": "function"}, tool("bad name!"), tool("x" * 65),
+        tool("ok_one"), tool("ok_one"),  # duplicate dropped
+        {"type": "function", "function": {"name": "params_not_obj", "parameters": "str"}},
+    ]}
+    cfg = ct.parse_client_config(body)
+    assert [t.name for t in cfg.tools] == ["ok_one"]
+
+
+def test_reserved_server_tool_names_are_dropped():
+    cfg = ct.parse_client_config({"tools": [tool("look"), tool("get_mode")]})
+    assert [t.name for t in cfg.tools] == ["get_mode"]
+
+
+def test_tool_count_is_capped():
+    cfg = ct.parse_client_config({"tools": [tool(f"t{i}") for i in range(ct.MAX_CLIENT_TOOLS + 10)]})
+    assert len(cfg.tools) == ct.MAX_CLIENT_TOOLS
+
+
+def test_total_schema_bytes_are_capped():
+    big = "d" * (ct.MAX_TOOL_SCHEMA_BYTES - 200)
+    cfg = ct.parse_client_config({"tools": [tool(f"t{i}", desc=big) for i in range(20)]})
+    total = sum(len(json.dumps(ct._schema_dict(t))) for t in cfg.tools)
+    assert total <= ct.MAX_TOTAL_TOOL_BYTES
+    assert 0 < len(cfg.tools) < 20
+
+
+def test_single_oversize_tool_is_dropped_not_fatal():
+    cfg = ct.parse_client_config({"tools": [tool("huge", desc="d" * (ct.MAX_TOOL_SCHEMA_BYTES + 1)),
+                                            tool("small")]})
+    assert [t.name for t in cfg.tools] == ["small"]
+
+
+def test_instructions_are_capped_on_utf8_bytes():
+    cfg = ct.parse_client_config({"instructions": "é" * ct.MAX_INSTRUCTION_BYTES})
+    assert len(cfg.instructions.encode("utf-8")) <= ct.MAX_INSTRUCTION_BYTES
+    cfg = ct.parse_client_config({"instructions": 42})
+    assert cfg.instructions is None
+
+
+# ---- session LLM setup ------------------------------------------------------
+
+def test_session_setup_without_client_config_matches_legacy():
+    s = ct.session_llm_setup(None, has_vision=False)
+    assert s.system_instruction == ct.DEFAULT_SYSTEM_INSTRUCTION
+    assert s.tools is None
+    assert s.allow_tools is False
+    assert s.client_tool_names == []
+
+
+def test_session_setup_legacy_vision():
+    s = ct.session_llm_setup({}, has_vision=True)
+    assert s.allow_tools is True
+    assert [t.name for t in s.tools.standard_tools] == ["look"]
+    assert "look tool" in s.system_instruction
+
+
+def test_session_setup_with_client_tools_and_persona():
+    s = ct.session_llm_setup({"instructions": "You are Reachy, a robot.",
+                              "tools": [tool("get_mode")]}, has_vision=False)
+    assert s.allow_tools is True
+    assert isinstance(s.tools, ToolsSchema)
+    assert [t.name for t in s.tools.standard_tools] == ["get_mode"]
+    assert s.client_tool_names == ["get_mode"]
+    assert s.system_instruction.startswith("You are Reachy, a robot.")
+    assert "spoken" in s.system_instruction  # voice brevity rule kept
+    assert "concise voice assistant" not in s.system_instruction
+
+
+def test_session_setup_persona_only_has_no_tools():
+    s = ct.session_llm_setup({"instructions": "You are Reachy."}, has_vision=False)
+    assert s.allow_tools is False and s.tools is None
+    assert s.system_instruction.startswith("You are Reachy.")
+
+
+# ---- RTVI function-call bridge ----------------------------------------------
+
+class FakeParams:
+    def __init__(self, name="get_mode", call_id="call-1", args=None):
+        self.function_name = name
+        self.tool_call_id = call_id
+        self.arguments = args or {}
+        self.results = []
+
+    async def result_callback(self, result, *, properties=None):
+        self.results.append(result)
+
+
+@run_async
+async def test_bridge_forwards_call_and_returns_client_result():
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    bridge = ct.ClientToolBridge(send, timeout_s=2.0)
+    params = FakeParams(args={"verbose": True})
+    task = asyncio.create_task(bridge.handle(params))
+    await asyncio.sleep(0)
+    assert sent == [{"label": "rtvi-ai", "type": "llm-function-call",
+                     "data": {"function_name": "get_mode", "tool_call_id": "call-1",
+                              "args": {"verbose": True}}}]
+    assert bridge.resolve("call-1", {"ok": True, "mode": "sleep"}) is True
+    await asyncio.wait_for(task, 1)
+    assert params.results == [{"ok": True, "mode": "sleep"}]
+    assert bridge.pending == 0
+
+
+@run_async
+async def test_bridge_times_out_with_structured_error():
+    async def send(message):
+        pass
+
+    bridge = ct.ClientToolBridge(send, timeout_s=0.05)
+    params = FakeParams()
+    await bridge.handle(params)
+    assert params.results == [{"ok": False, "error": "client tool timed out"}]
+    assert bridge.pending == 0
+    assert bridge.resolve("call-1", {"ok": True}) is False  # late result ignored
+
+
+@run_async
+async def test_bridge_send_failure_returns_error():
+    async def send(message):
+        raise RuntimeError("transport gone")
+
+    bridge = ct.ClientToolBridge(send, timeout_s=1.0)
+    params = FakeParams()
+    await bridge.handle(params)
+    assert params.results == [{"ok": False, "error": "client tool unavailable"}]
+    assert bridge.pending == 0
+
+
+@run_async
+async def test_bridge_caps_oversize_results():
+    async def send(message):
+        pass
+
+    bridge = ct.ClientToolBridge(send, timeout_s=1.0)
+    params = FakeParams()
+    task = asyncio.create_task(bridge.handle(params))
+    await asyncio.sleep(0)
+    bridge.resolve("call-1", "x" * (ct.MAX_TOOL_RESULT_BYTES * 2))
+    await task
+    out = params.results[0]
+    assert len(json.dumps(out).encode()) <= ct.MAX_TOOL_RESULT_BYTES + 200
+    assert out["truncated"] is True
+
+
+@run_async
+async def test_bridge_cancellation_clears_pending():
+    async def send(message):
+        pass
+
+    bridge = ct.ClientToolBridge(send, timeout_s=5.0)
+    task = asyncio.create_task(bridge.handle(FakeParams()))
+    await asyncio.sleep(0)
+    assert bridge.pending == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert bridge.pending == 0
+
+
+def test_timeout_env_is_bounded(monkeypatch):
+    monkeypatch.setenv("PIPECAT_CLIENT_TOOL_TIMEOUT_S", "999")
+    assert ct.client_tool_timeout_s() == ct.MAX_CLIENT_TOOL_TIMEOUT_S
+    monkeypatch.setenv("PIPECAT_CLIENT_TOOL_TIMEOUT_S", "nope")
+    assert ct.client_tool_timeout_s() == ct.DEFAULT_CLIENT_TOOL_TIMEOUT_S
+    monkeypatch.delenv("PIPECAT_CLIENT_TOOL_TIMEOUT_S")
+    assert ct.client_tool_timeout_s() == ct.DEFAULT_CLIENT_TOOL_TIMEOUT_S
+
+
+@run_async
+async def test_rtvi_processor_routes_results_to_bridge_not_pipeline():
+    async def send(message):
+        pass
+
+    bridge = ct.ClientToolBridge(send, timeout_s=1.0)
+    rtvi = ct.ClientToolRTVIProcessor(bridge)
+    pushed = []
+
+    async def push_frame(frame, *a, **k):
+        pushed.append(frame)
+
+    rtvi.push_frame = push_frame
+    params = FakeParams()
+    task = asyncio.create_task(bridge.handle(params))
+    await asyncio.sleep(0)
+    from pipecat.processors.frameworks.rtvi import models as RTVI
+    await rtvi._handle_function_call_result(RTVI.LLMFunctionCallResultData(
+        function_name="get_mode", tool_call_id="call-1", arguments={}, result={"ok": True}))
+    await task
+    assert params.results == [{"ok": True}]
+    assert not any(isinstance(f, FunctionCallResultFrame) for f in pushed)
+
+
+@run_async
+async def test_rtvi_processor_without_pending_call_drops_result():
+    async def send(message):
+        pass
+
+    rtvi = ct.ClientToolRTVIProcessor(ct.ClientToolBridge(send, timeout_s=1.0))
+    pushed = []
+
+    async def push_frame(frame, *a, **k):
+        pushed.append(frame)
+
+    rtvi.push_frame = push_frame
+    from pipecat.processors.frameworks.rtvi import models as RTVI
+    await rtvi._handle_function_call_result(RTVI.LLMFunctionCallResultData(
+        function_name="get_mode", tool_call_id="stray", arguments={}, result="x"))
+    assert pushed == []
+
+
+def test_bot_uses_session_setup_and_bridge():
+    src = open("bot.py", encoding="utf-8").read()
+    assert "session_llm_setup(" in src
+    assert "ClientToolRTVIProcessor(" in src
+    assert "rtvi_processor=" in src
+
+
+def test_tool_round_trip_context_fits_deployed_4k_budget():
+    from pipecat.processors.aggregators.llm_context import LLMContext
+    from voice_policy import bound_context
+    s = ct.session_llm_setup({"instructions": "You are Reachy. " * 20,
+                              "tools": [tool("get_mode")]}, has_vision=False)
+    ctx = LLMContext(messages=[
+        {"role": "user", "content": "What mode are you in?"},
+        {"role": "assistant", "tool_calls": [{"id": "c1", "type": "function",
+            "function": {"name": "get_mode", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1",
+         "content": json.dumps(ct._cap_result("x" * 5000))},
+    ], tools=s.tools)
+    bound_context(ctx, window=4096, reply=512, system_instruction=s.system_instruction,
+                  allow_tools=s.allow_tools)
