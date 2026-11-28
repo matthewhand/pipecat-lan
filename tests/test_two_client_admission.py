@@ -7,6 +7,7 @@ browser acceptance stays a separate, later exercise.
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import threading
+from pathlib import Path
 
 from pipecat.frames.frames import EndFrame, InputTransportMessageFrame
 from pipecat.processors.frame_processor import FrameDirection
@@ -45,6 +46,27 @@ class SyntheticClient:
         return control_reply(
             {"type": "bye", "client": self.name}, **RATES, admission=self.admission,
         )
+
+
+def test_admission_module_uses_no_threading_lock():
+    src = (Path(__file__).resolve().parents[1] / "client_admission.py").read_text()
+    assert "threading" not in src
+    assert "asyncio.Lock" not in src
+
+
+def test_concurrent_admission_is_safe_on_one_event_loop():
+    async def scenario():
+        gate = ClientAdmission()
+
+        async def hello(index):
+            await asyncio.sleep(0)
+            return gate.admit(f"client-{index}")
+
+        results = await asyncio.gather(*(hello(i) for i in range(12)))
+        assert sum(ok for ok, _ in results) == 1
+        assert gate.active_client in {name for _, name in results if name}
+
+    asyncio.run(scenario())
 
 
 def test_first_client_gets_turn_lock():
