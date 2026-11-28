@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_ubuntu_max_override_uses_benchmarked_local_profile():
     override = (ROOT / "compose.ubuntu-max.yaml").read_text()
-    assert "LITELLM_MODEL: bonsai" in override
+    assert "LITELLM_MODEL: ${PIPECAT_LLM_MODEL:-flash-lite}" in override
     assert "STT_BASE_URL: http://127.0.0.1:18083/v1" in override
     assert "STT_MODEL: nemotron-asr" in override
     assert "TTS_HUB_BASE_URL: http://127.0.0.1:18081/v1" in override

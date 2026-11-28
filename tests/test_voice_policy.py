@@ -293,7 +293,7 @@ def test_invalid_env_guard_values(key,value):
 def test_configured_context_and_reply_limits():
     with patch.dict("os.environ",{"LITELLM_API_KEY":"fictional","TTS_INSTRUCTIONS":"A narrator"},clear=True):
         cfg=Settings.from_env()
-    assert cfg.llm_model=="bonsai"
+    assert cfg.llm_model=="flash-lite"
     assert cfg.llm_context_tokens==8192
     assert cfg.llm_reply_tokens==512
     assert cfg.llm_429_cooldown_seconds==60

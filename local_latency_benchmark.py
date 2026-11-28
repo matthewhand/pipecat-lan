@@ -28,6 +28,7 @@ TTS_CANDIDATES = (
     ("breeze", 18080, {}),
 )
 LLM_CANDIDATES = (
+    ("flash-lite", "http://127.0.0.1:8000/v1/chat/completions"),
     ("bonsai", "http://127.0.0.1:8000/v1/chat/completions"),
 )
 

@@ -129,7 +129,7 @@ def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
 
 def main():
     gateway = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
-    role = model_slug(os.getenv("LITELLM_MODEL", "bonsai"))
+    role = model_slug(os.getenv("LITELLM_MODEL", "flash-lite"))
     published = fetch_json(gateway + "/models")
     require(any(x.get("id") == role for x in published.get("data", [])),
             f"Selected LiteLLM role {role!r} is not advertised")

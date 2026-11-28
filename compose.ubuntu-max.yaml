@@ -14,7 +14,7 @@ services:
       - "8186"
     environment:
       LITELLM_BASE_URL: http://127.0.0.1:8000/v1
-      LITELLM_MODEL: bonsai
+      LITELLM_MODEL: ${PIPECAT_LLM_MODEL:-flash-lite}
       LLM_CONTEXT_TOKENS: "4096"
       STT_BASE_URL: http://127.0.0.1:18083/v1
       STT_MODEL: nemotron-asr
