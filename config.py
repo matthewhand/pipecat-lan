@@ -73,7 +73,7 @@ class Settings:
         llm = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
         stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:18083/v1"), "STT_BASE_URL")
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
-        model = model_slug(os.getenv("LITELLM_MODEL", "bonsai"))
+        model = model_slug(os.getenv("LITELLM_MODEL", "flash-lite"))
         key = os.getenv("LITELLM_API_KEY", "").strip()
         if not key:
             raise ValueError("LITELLM_API_KEY must be supplied locally (never committed); authentication mode requires verification")
