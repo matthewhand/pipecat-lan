@@ -355,3 +355,76 @@ def test_robot_sized_catalogue_is_kept_whole():
     tools = [tool(f"t{i}", desc="d" * 600) for i in range(48)]
     cfg = ct.parse_client_config({"tools": tools})
     assert len(cfg.tools) == 48
+
+
+@run_async
+async def test_timeout_sends_rtvi_cancel_before_error(monkeypatch):
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    bridge = ct.ClientToolBridge(send, timeout_s=0.01)
+
+    async def fake_wait_for(future, timeout):
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(ct.asyncio, "wait_for", fake_wait_for)
+    results = []
+
+    async def result_callback(value):
+        results.append(value)
+
+    params = SimpleNamespace(tool_call_id="t2", function_name="get_mode",
+                             arguments={}, result_callback=result_callback)
+    await bridge.handle(params)
+
+    assert any(m.get("type") == "llm-function-call-cancel" for m in sent)
+    assert results == [{"ok": False, "error": "client tool timed out"}]
+
+
+@run_async
+async def test_cancel_all_clears_pending_on_disconnect():
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    bridge = ct.ClientToolBridge(send, timeout_s=30)
+    results = []
+
+    async def result_callback(value):
+        results.append(value)
+
+    params = SimpleNamespace(tool_call_id="t3", function_name="get_mode",
+                             arguments={}, result_callback=result_callback)
+    task = asyncio.create_task(bridge.handle(params))
+    await asyncio.sleep(0)
+    assert bridge.pending == 1
+
+    await bridge.cancel_all()
+    await asyncio.wait_for(task, 2)
+
+    assert bridge.pending == 0
+    assert results == [{"ok": False, "error": "client disconnected"}]
+    assert any(m.get("type") == "llm-function-call-cancel" for m in sent)
+
+
+@run_async
+async def test_rtvi_processor_cancels_bridge_on_end_frame():
+    from pipecat.frames.frames import EndFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def send(message):
+        pass
+
+    bridge = ct.ClientToolBridge(send, timeout_s=30)
+    processor = ct.ClientToolRTVIProcessor(bridge)
+    processor._bridge = bridge
+    fut = asyncio.get_running_loop().create_future()
+    bridge._pending["t4"] = fut
+
+    await processor.process_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+
+    assert bridge.pending == 0
+    assert fut.done()

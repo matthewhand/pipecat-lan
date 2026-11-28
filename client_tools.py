@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 from loguru import logger
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.frames.frames import EndFrame, StopFrame
 from pipecat.processors.frameworks.rtvi import RTVIProcessor
 
 from vision_tool import LOOK_SCHEMA
@@ -205,6 +206,19 @@ class ClientToolBridge:
         fut.set_result(result)
         return True
 
+    async def cancel_all(self, *, reason: str = "client disconnected") -> None:
+        """Release every pending call on disconnect or session end."""
+        pending = list(self._pending.items())
+        for tool_call_id, fut in pending:
+            if not fut.done():
+                fut.set_result({"ok": False, "error": reason})
+            try:
+                await self._send({"label": RTVI_LABEL, "type": "llm-function-call-cancel",
+                                  "data": {"tool_call_id": tool_call_id}})
+            except Exception:
+                logger.warning("client_tool cancel send failed id={}", tool_call_id)
+        self._pending.clear()
+
     async def handle(self, params) -> None:
         call_id = params.tool_call_id
         fut = asyncio.get_running_loop().create_future()
@@ -225,6 +239,11 @@ class ClientToolBridge:
             except (TimeoutError, asyncio.TimeoutError):
                 logger.warning("client_tool timeout name={} seconds={}",
                                params.function_name, self._timeout_s)
+                try:
+                    await self._send({"label": RTVI_LABEL, "type": "llm-function-call-cancel",
+                                      "data": {"tool_call_id": call_id}})
+                except Exception:
+                    logger.warning("client_tool cancel send failed id={}", call_id)
                 await params.result_callback({"ok": False, "error": "client tool timed out"})
                 return
             logger.info("client_tool result name={}", params.function_name)
@@ -243,6 +262,11 @@ class ClientToolRTVIProcessor(RTVIProcessor):
     def __init__(self, bridge: ClientToolBridge, **kwargs):
         super().__init__(**kwargs)
         self._bridge = bridge
+
+    async def process_frame(self, frame, direction):
+        if isinstance(frame, (EndFrame, StopFrame)):
+            await self._bridge.cancel_all()
+        await super().process_frame(frame, direction)
 
     async def _handle_function_call_result(self, data):
         if not self._bridge.resolve(data.tool_call_id, data.result):
