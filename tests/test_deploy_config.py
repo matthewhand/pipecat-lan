@@ -15,7 +15,7 @@ def test_ubuntu_max_override_uses_benchmarked_local_profile():
 
 def test_dockerfile_copies_every_runtime_module():
     dockerfile = (ROOT / "Dockerfile").read_text()
-    for module in ("bot.py", "client_admission.py", "config.py", "hub_tts.py",
+    for module in ("bot.py", "client_tools.py", "client_admission.py", "config.py", "hub_tts.py",
                    "lan_transport.py", "raw_pcm_serializer.py", "raw_ws_control.py",
                    "readiness.py", "vision_tool.py", "voice_policy.py", "voice_telemetry.py"):
         assert module in dockerfile, module
