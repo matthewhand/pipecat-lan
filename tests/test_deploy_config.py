@@ -24,7 +24,7 @@ def test_healthcheck_covers_pipecat_stt_and_tts():
     assert "healthcheck.py" in override
     script = (ROOT / "healthcheck.py").read_text()
     assert "PIPECAT_PORT" in script
-    assert "18083/health" in script
+    assert "18083/v1/models" in script
     assert "18081/v1/models" in script
 
 
