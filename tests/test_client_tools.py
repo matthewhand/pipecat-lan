@@ -410,9 +410,9 @@ async def test_cancel_all_clears_pending_on_disconnect():
     assert any(m.get("type") == "llm-function-call-cancel" for m in sent)
 
 
+@pytest.mark.parametrize("frame_type", [ct.CancelFrame, ct.EndFrame, ct.StopFrame])
 @run_async
-async def test_rtvi_processor_cancels_bridge_on_end_frame():
-    from pipecat.frames.frames import EndFrame
+async def test_rtvi_processor_cancels_bridge_on_shutdown(frame_type):
     from pipecat.processors.frame_processor import FrameDirection
 
     async def send(message):
@@ -424,7 +424,7 @@ async def test_rtvi_processor_cancels_bridge_on_end_frame():
     fut = asyncio.get_running_loop().create_future()
     bridge._pending["t4"] = fut
 
-    await processor.process_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+    await processor.process_frame(frame_type(), FrameDirection.DOWNSTREAM)
 
     assert bridge.pending == 0
     assert fut.done()

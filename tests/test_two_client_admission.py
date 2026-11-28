@@ -7,7 +7,8 @@ browser acceptance stays a separate, later exercise.
 import asyncio
 from pathlib import Path
 
-from pipecat.frames.frames import EndFrame, InputTransportMessageFrame
+import pytest
+from pipecat.frames.frames import CancelFrame, EndFrame, InputTransportMessageFrame, StopFrame
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.tests.utils import run_test
 
@@ -31,19 +32,22 @@ class SyntheticClient:
 
         self.processor = RawWSControlProcessor(send, **RATES, admission=admission)
 
+    lease: tuple[str, int] | None = None
+
     def hello(self) -> dict:
         reply = control_reply(
             {"type": "hello", "client": self.name}, **RATES, admission=self.admission,
+            lease=self.lease,
         )
         self.replies.append(reply)
         if reply["type"] == "ready":
+            self.lease = (reply["session"], reply["generation"])
             self.mic_opened = True
         return reply
 
     def bye(self) -> dict:
-        return control_reply(
-            {"type": "bye", "client": self.name}, **RATES, admission=self.admission,
-        )
+        return control_reply({"type": "bye"}, **RATES, admission=self.admission,
+                             lease=self.lease)
 
 
 def test_admission_module_uses_no_threading_lock():
@@ -108,8 +112,8 @@ def test_second_client_waits_then_admitted_after_release():
     kiosk.hello()
     assert browser.hello()["code"] == "busy"
 
-    assert admission.release("browser") is False
-    assert admission.release("kiosk") is True
+    assert admission.release("browser", admission.generation) is False
+    assert admission.release("kiosk", admission.generation) is True
 
     ready = browser.hello()
     assert ready["type"] == "ready"
@@ -149,6 +153,30 @@ def test_abandoned_session_expires_after_ttl():
     assert ok and session == "browser"
 
 
+def test_connection_bound_heartbeat_and_bye():
+    clock = [0.0]
+    admission = ClientAdmission(ttl_s=30.0, clock=lambda: clock[0])
+    kiosk = SyntheticClient("kiosk", admission)
+    impostor = SyntheticClient("kiosk", admission)
+    first_ready = kiosk.hello()
+    assert impostor.hello()["code"] == "busy"
+    assert kiosk.hello()["generation"] == first_ready["generation"]
+    impostor.bye()
+    assert admission.active_client == "kiosk"
+
+    clock[0] = 20.0
+    control_reply({"type": "ping"}, **RATES, admission=admission, lease=kiosk.lease)
+    clock[0] = 31.0
+    assert impostor.hello()["code"] == "busy"
+
+    clock[0] = 51.0
+    control_reply({"type": "ping"}, **RATES, admission=admission, lease=kiosk.lease)
+    assert impostor.hello()["type"] == "ready"
+    kiosk.bye()
+    assert admission.active_client == "kiosk"
+    assert admission.generation == impostor.lease[1]
+
+
 def test_release_rejects_stale_generation():
     admission = ClientAdmission()
     admission.admit("kiosk")
@@ -179,7 +207,8 @@ def test_kiosk_browser_personas():
     assert browser.hello()["type"] == "ready"
 
 
-def test_end_frame_releases_admitted_slot_without_a_bye():
+@pytest.mark.parametrize("frame_type", [CancelFrame, EndFrame, StopFrame])
+def test_shutdown_releases_admitted_slot_without_a_bye(frame_type):
     admission = ClientAdmission()
     kiosk = SyntheticClient("kiosk", admission)
     asyncio.run(run_test(
@@ -189,7 +218,7 @@ def test_end_frame_releases_admitted_slot_without_a_bye():
     ))
     assert kiosk.replies[-1]["type"] == "ready"
 
-    asyncio.run(kiosk.processor.process_frame(EndFrame(), FrameDirection.DOWNSTREAM))
+    asyncio.run(kiosk.processor.process_frame(frame_type(), FrameDirection.DOWNSTREAM))
 
     assert admission.active_client is None
     assert SyntheticClient("browser", admission).hello()["type"] == "ready"

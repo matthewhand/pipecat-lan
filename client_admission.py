@@ -41,22 +41,29 @@ class ClientAdmission:
     def generation(self) -> int:
         return self._generation
 
-    def admit(self, client: str | None = None) -> tuple[bool, str]:
-        """Return ``(admitted, session)`` for this client identity."""
+    def admit(self, client: str | None = None, generation: int | None = None) -> tuple[bool, str]:
+        """Return ``(admitted, session)``; only the owner can renew a lease."""
         now = self._clock()
         if self._active is not None and now - self._seen_at >= self._ttl_s:
             self._active = None
         name = str(client or "").strip()[:64] or f"client-{next(self._ids)}"
-        if self._active is None or self._active == name:
+        if self._active is None:
             self._active = name
-            self._seen_at = now
             self._generation += 1
-            return True, name
-        return False, self._active
+        elif self._active != name or self._generation != generation:
+            return False, self._active
+        self._seen_at = now
+        return True, name
 
-    def release(self, client: str, generation: int | None = None) -> bool:
+    def touch(self, client: str, generation: int) -> None:
+        """Renew only the current, unexpired lease."""
+        now = self._clock()
+        if self._active == client and generation == self._generation and now - self._seen_at < self._ttl_s:
+            self._seen_at = now
+
+    def release(self, client: str, generation: int) -> bool:
         """Release the active slot only for the matching client generation."""
-        if self._active == client and (generation is None or generation == self._generation):
+        if self._active == client and generation == self._generation:
             self._active = None
             return True
         return False

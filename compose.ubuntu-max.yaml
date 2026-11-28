@@ -13,6 +13,8 @@ services:
       - --port
       - "${PIPECAT_PORT:-8186}"
     environment:
+      PIPECAT_HOST: ${PIPECAT_HOST:-10.0.0.30}
+      PIPECAT_PORT: "${PIPECAT_PORT:-8186}"
       LITELLM_BASE_URL: http://127.0.0.1:8000/v1
       LITELLM_MODEL: ${PIPECAT_LLM_MODEL:-flash-lite}
       LLM_CONTEXT_TOKENS: "4096"
