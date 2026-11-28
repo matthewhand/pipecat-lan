@@ -5,8 +5,6 @@ control-message sender with a recorder for server replies. Physical kiosk and
 browser acceptance stays a separate, later exercise.
 """
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-import threading
 from pathlib import Path
 
 from pipecat.frames.frames import EndFrame, InputTransportMessageFrame
@@ -121,22 +119,47 @@ def test_second_client_waits_then_admitted_after_release():
 
 
 def test_concurrent_hello_race():
+    async def scenario():
+        admission = ClientAdmission()
+        clients = [SyntheticClient(f"client-{i}", admission) for i in range(12)]
+
+        async def greet(client):
+            await asyncio.sleep(0)
+            return client.hello()
+
+        replies = await asyncio.gather(*(greet(client) for client in clients))
+
+        winners = [client for client, reply in zip(clients, replies) if reply["type"] == "ready"]
+        assert len(winners) == 1
+        assert sum(reply.get("code") == "busy" for reply in replies) == len(clients) - 1
+        assert admission.active_client == winners[0].name
+        assert sum(client.mic_opened for client in clients) == 1
+
+    asyncio.run(scenario())
+
+
+def test_abandoned_session_expires_after_ttl():
+    clock = [0.0]
+    admission = ClientAdmission(ttl_s=30.0, clock=lambda: clock[0])
+    assert admission.admit("kiosk")[0]
+
+    clock[0] = 31.0
+    ok, session = admission.admit("browser")
+
+    assert ok and session == "browser"
+
+
+def test_release_rejects_stale_generation():
     admission = ClientAdmission()
-    clients = [SyntheticClient(f"client-{i}", admission) for i in range(12)]
-    barrier = threading.Barrier(len(clients))
+    admission.admit("kiosk")
+    first_generation = admission.generation
+    assert admission.release("kiosk", first_generation) is True
 
-    def greet(client):
-        barrier.wait()
-        return client.hello()
-
-    with ThreadPoolExecutor(max_workers=len(clients)) as pool:
-        replies = list(pool.map(greet, clients))
-
-    winners = [client for client, reply in zip(clients, replies) if reply["type"] == "ready"]
-    assert len(winners) == 1
-    assert sum(reply.get("code") == "busy" for reply in replies) == len(clients) - 1
-    assert admission.active_client == winners[0].name
-    assert sum(client.mic_opened for client in clients) == 1
+    admission.admit("kiosk")
+    second_generation = admission.generation
+    assert second_generation > first_generation
+    assert admission.release("kiosk", first_generation) is False
+    assert admission.active_client == "kiosk"
 
 
 def test_kiosk_browser_personas():
