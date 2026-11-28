@@ -287,3 +287,11 @@ def test_tool_round_trip_context_fits_deployed_4k_budget():
     ], tools=s.tools)
     bound_context(ctx, window=4096, reply=512, system_instruction=s.system_instruction,
                   allow_tools=s.allow_tools)
+
+
+def test_robot_sized_catalogue_is_kept_whole():
+    # Reachy advertised 34 tools (~22 KB) on the first live session; keep
+    # headroom for gated rover tools instead of silently dropping the tail.
+    tools = [tool(f"t{i}", desc="d" * 600) for i in range(48)]
+    cfg = ct.parse_client_config({"tools": tools})
+    assert len(cfg.tools) == 48
