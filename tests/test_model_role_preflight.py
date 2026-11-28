@@ -72,6 +72,16 @@ def test_route_warnings_flag_retry_and_tpm_headroom():
     assert any("TPM_HEADROOM_UNKNOWN" in line for line in unknown)
 
 
+def test_explicit_zero_tpm_is_unlimited_not_unknown():
+    config = synthetic_config(["gemini/model"], ["openrouter/model"])
+    config["model_list"][0]["litellm_params"]["tpm"] = 0
+    detail = inspect_route(config, "tiny")
+    assert detail["explicit_unlimited_tpm"] is True
+    warnings = route_warnings(detail, context_limit=8192)
+    assert any("TPM_HEADROOM_UNLIMITED" in line for line in warnings)
+    assert not any("TPM_HEADROOM_UNKNOWN" in line for line in warnings)
+
+
 def test_fallback_loop_is_bounded_without_infinite_iteration():
     config = synthetic_config(["gemini/model"], ["openrouter/model"])
     config["router_settings"]["fallbacks"].append({"tiny-fallback": ["tiny"]})

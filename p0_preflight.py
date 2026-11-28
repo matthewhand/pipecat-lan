@@ -84,12 +84,16 @@ def inspect_route(config, role: str):
         reachable.append(group)
         pending.extend(str(x) for x in fallback_map.get(group, []))
     configured_tpms = []
+    explicit_unlimited_tpm = False
     for group in reachable:
         for entry in groups.get(group, []):
             params = entry.get("litellm_params") or {}
             tpm = params.get("tpm")
-            if type(tpm) is int and tpm > 0:
-                configured_tpms.append(tpm)
+            if type(tpm) is int and tpm >= 0:
+                if tpm == 0:
+                    explicit_unlimited_tpm = True
+                else:
+                    configured_tpms.append(tpm)
     retries = router.get("num_retries")
     detail = {
         "role": role,
@@ -100,6 +104,7 @@ def inspect_route(config, role: str):
         "fallback_exists": len(reachable) > 1,
         "router_retries": retries if type(retries) is int and retries >= 0 else None,
         "min_explicit_tpm": min(configured_tpms) if configured_tpms else None,
+        "explicit_unlimited_tpm": explicit_unlimited_tpm,
     }
     # Provider pricing cannot be established from static LiteLLM config, even
     # if the group is called "tiny" or provider names include ":free".
@@ -123,7 +128,10 @@ def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
             f"lowest_explicit_route_tpm={tpm}; full-context requests can approach/exceed minute quota"
         )
     elif tpm is None:
-        warnings.append("TPM_HEADROOM_UNKNOWN: reachable model TPM caps are not all explicitly configured")
+        if detail.get("explicit_unlimited_tpm"):
+            warnings.append("TPM_HEADROOM_UNLIMITED: an explicit tpm=0 route declares no per-minute cap")
+        else:
+            warnings.append("TPM_HEADROOM_UNKNOWN: reachable model TPM caps are not all explicitly configured")
     return warnings
 
 
