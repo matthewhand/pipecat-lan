@@ -8,6 +8,7 @@ import re
 import pytest
 
 from local_latency_benchmark import (
+    LLM_CANDIDATES,
     build_e2e_result,
     build_report,
     normalize_transcript,
@@ -16,6 +17,11 @@ from local_latency_benchmark import (
 )
 
 PHRASE = "The front door is closed."
+
+
+def test_flash_lite_is_the_default_llm_candidate():
+    assert LLM_CANDIDATES[0][0] == "flash-lite"
+    assert any(name == "bonsai" for name, _ in LLM_CANDIDATES)
 
 
 def test_transcript_normalization_ignores_punctuation_and_case():
