@@ -41,5 +41,5 @@ def test_single_service_keeps_smallwebrtc_on_lan_port():
     override = (ROOT / "compose.ubuntu-max.yaml").read_text()
     assert "image: pipecat-lan:consolidated-20261128" in compose
     assert "- webrtc" in compose or "- -t" in compose
-    assert "--host" in override and "10.0.0.30" in override
-    assert '"8186"' in override
+    assert "--host" in override and "${PIPECAT_HOST:-10.0.0.30}" in override
+    assert "${PIPECAT_PORT:-8186}" in override

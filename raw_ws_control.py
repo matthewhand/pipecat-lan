@@ -66,10 +66,16 @@ def control_reply(
                     "active_client": session,
                 }
             reply["session"] = session
+            reply["generation"] = admission.generation
         return reply
     if kind == "bye":
         if admission is not None:
-            admission.release(str(message.get("client") or "")[:64])
+            generation = message.get("generation")
+            client = str(message.get("client") or "")[:64]
+            if type(generation) is int:
+                admission.release(client, generation)
+            else:
+                admission.release(client)
         return {"type": "bye"}
     if kind == "image":
         if image_store is None:
@@ -109,13 +115,15 @@ class RawWSControlProcessor(FrameProcessor):
         self._send_transcripts = send_transcripts
         self._speaking = {"user": False, "bot": False}
         self._session: str | None = None
+        self._generation: int | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
         if isinstance(frame, (EndFrame, StopFrame)) and self.admission and self._session:
-            self.admission.release(self._session)
+            self.admission.release(self._session, self._generation)
             self._session = None
+            self._generation = None
 
         if isinstance(frame, InputTransportMessageFrame):
             if isinstance(frame.message, dict):
@@ -123,6 +131,7 @@ class RawWSControlProcessor(FrameProcessor):
                                       image_store=self.image_store, admission=self.admission)
                 if reply["type"] == "ready" and "session" in reply:
                     self._session = reply["session"]
+                    self._generation = reply.get("generation")
                 await self._send(reply)
             return
 
