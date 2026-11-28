@@ -13,7 +13,7 @@ from config import Settings
 from lan_transport import create_transport
 from hub_tts import HubWavTTSService
 from client_tools import (
-    ClientToolBridge, ClientToolRTVIProcessor, client_tool_timeout_s, session_llm_setup,
+    client_tool_timeout_s, create_bridge_and_processor, session_llm_setup,
 )
 from vision_tool import VisionTool, make_litellm_vision_call
 from voice_policy import GuardedVoiceLLMService
@@ -78,11 +78,10 @@ async def bot(runner_args: RunnerArguments):
     rtvi_processor = None
     if session.client_tool_names and enable_rtvi is not False:
         # Forward each client tool call over RTVI and await the client's result.
-        bridge = ClientToolBridge(
-            lambda message: rtvi_processor.push_frame(OutputTransportMessageUrgentFrame(message=message)),
+        rtvi_processor, bridge = create_bridge_and_processor(
+            lambda message: OutputTransportMessageUrgentFrame(message=message),
             timeout_s=client_tool_timeout_s(),
         )
-        rtvi_processor = ClientToolRTVIProcessor(bridge)
         for name in session.client_tool_names:
             llm.register_function(name, bridge.handle, timeout_secs=client_tool_timeout_s() + 5)
         logger.info("voice_session client_tools={}", len(session.client_tool_names))

@@ -300,12 +300,14 @@ def test_deeply_nested_schema_is_dropped_without_crashing():
 
 
 def test_cap_result_stays_valid_json_within_byte_limit():
-    for value in ("漢字" * 2000, {"payload": "é" * 2000}, {"n": 5}):
+    assert ct._cap_result({"n": 5}) == {"n": 5}
+    for value in ("漢字" * 2000, {"payload": "é" * 2000}):
         capped = ct._cap_result(value)
         encoded = json.dumps(capped, ensure_ascii=False).encode("utf-8")
         assert len(encoded) <= ct.MAX_TOOL_RESULT_BYTES
         assert isinstance(capped, dict)
         assert "result" in capped
+        assert json.loads(encoded) == capped
 
 
 @run_async
