@@ -93,7 +93,7 @@ def _parse_tool(item: Any) -> FunctionSchema | None:
     schema = FunctionSchema(name=name, description=desc, properties=props, required=required)
     try:
         size = len(json.dumps(_schema_dict(schema), ensure_ascii=False).encode("utf-8"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if size > MAX_TOOL_SCHEMA_BYTES:
         return None
@@ -120,7 +120,11 @@ def parse_client_config(body: Any) -> ClientConfig:
             if schema is None or schema.name in seen:
                 dropped += 1
                 continue
-            size = len(json.dumps(_schema_dict(schema), ensure_ascii=False).encode("utf-8"))
+            try:
+                size = len(json.dumps(_schema_dict(schema), ensure_ascii=False).encode("utf-8"))
+            except (TypeError, ValueError, RecursionError):
+                dropped += 1
+                continue
             if len(tools) >= MAX_CLIENT_TOOLS or total + size > MAX_TOTAL_TOOL_BYTES:
                 dropped += 1
                 continue
@@ -163,15 +167,23 @@ def client_tool_timeout_s() -> float:
 
 
 def _cap_result(result: Any) -> Any:
-    if not isinstance(result, (dict, str)):
-        result = {"ok": True, "result": result}
     try:
         encoded = json.dumps(result, ensure_ascii=False)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return {"ok": False, "error": "unserializable client tool result"}
     if len(encoded.encode("utf-8")) <= MAX_TOOL_RESULT_BYTES:
         return result
-    return {"truncated": True, "result": _cap_utf8(encoded, MAX_TOOL_RESULT_BYTES - 64)}
+    if isinstance(result, str):
+        truncated = _cap_utf8(result, MAX_TOOL_RESULT_BYTES - 128)
+    else:
+        truncated = _cap_utf8(encoded, MAX_TOOL_RESULT_BYTES - 128)
+    capped = {"truncated": True, "result": truncated}
+    while len(json.dumps(capped, ensure_ascii=False).encode("utf-8")) > MAX_TOOL_RESULT_BYTES:
+        if not truncated:
+            return {"truncated": True, "result": ""}
+        truncated = truncated[:-64]
+        capped = {"truncated": True, "result": truncated}
+    return capped
 
 
 class ClientToolBridge:
@@ -210,7 +222,7 @@ class ClientToolBridge:
                 return
             try:
                 result = await asyncio.wait_for(fut, self._timeout_s)
-            except TimeoutError:
+            except (TimeoutError, asyncio.TimeoutError):
                 logger.warning("client_tool timeout name={} seconds={}",
                                params.function_name, self._timeout_s)
                 await params.result_callback({"ok": False, "error": "client tool timed out"})
@@ -235,3 +247,14 @@ class ClientToolRTVIProcessor(RTVIProcessor):
     async def _handle_function_call_result(self, data):
         if not self._bridge.resolve(data.tool_call_id, data.result):
             logger.warning("client_tool stray result dropped")
+
+
+def create_bridge_and_processor(frame_factory: Callable[[dict], Any], *, timeout_s: float):
+    """Build a processor and bridge that captures the initialized processor."""
+    processor = ClientToolRTVIProcessor(None)
+    bridge = ClientToolBridge(
+        lambda message, _p=processor: _p.push_frame(frame_factory(message)),
+        timeout_s=timeout_s,
+    )
+    processor._bridge = bridge
+    return processor, bridge

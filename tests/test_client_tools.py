@@ -2,6 +2,8 @@
 import asyncio
 import functools
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
@@ -266,11 +268,69 @@ async def test_rtvi_processor_without_pending_call_drops_result():
     assert pushed == []
 
 
-def test_bot_uses_session_setup_and_bridge():
-    src = open("bot.py", encoding="utf-8").read()
+def test_bot_source_is_read_without_depending_on_cwd():
+    src = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     assert "session_llm_setup(" in src
-    assert "ClientToolRTVIProcessor(" in src
-    assert "rtvi_processor=" in src
+    assert "create_bridge_and_processor(" in src
+    assert "lambda message: rtvi_processor.push_frame" not in src
+
+
+def test_bridge_helper_captures_initialized_processor():
+    pushed = []
+    processor, bridge = ct.create_bridge_and_processor(lambda message: {"wrapped": message}, timeout_s=1.0)
+
+    async def push_frame(frame, *args, **kwargs):
+        pushed.append(frame)
+
+    processor.push_frame = push_frame
+    asyncio.run(bridge._send({"type": "llm-function-call"}))
+
+    assert processor._bridge is bridge
+    assert pushed == [{"wrapped": {"type": "llm-function-call"}}]
+
+
+def test_deeply_nested_schema_is_dropped_without_crashing():
+    props = {}
+    cursor = props
+    for _ in range(2000):
+        cursor["nested"] = {}
+        cursor = cursor["nested"]
+    item = tool("deep", props=props)
+    assert ct._parse_tool(item) is None
+
+
+def test_cap_result_stays_valid_json_within_byte_limit():
+    assert ct._cap_result({"n": 5}) == {"n": 5}
+    for value in ("漢字" * 2000, {"payload": "é" * 2000}):
+        capped = ct._cap_result(value)
+        encoded = json.dumps(capped, ensure_ascii=False).encode("utf-8")
+        assert len(encoded) <= ct.MAX_TOOL_RESULT_BYTES
+        assert isinstance(capped, dict)
+        assert "result" in capped
+        assert json.loads(encoded) == capped
+
+
+@run_async
+async def test_asyncio_timeout_returns_structured_error(monkeypatch):
+    async def send(message):
+        pass
+
+    bridge = ct.ClientToolBridge(send, timeout_s=0.01)
+
+    async def fake_wait_for(future, timeout):
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(ct.asyncio, "wait_for", fake_wait_for)
+    results = []
+
+    async def result_callback(value):
+        results.append(value)
+
+    params = SimpleNamespace(tool_call_id="t1", function_name="get_mode",
+                             arguments={}, result_callback=result_callback)
+    await bridge.handle(params)
+    assert results == [{"ok": False, "error": "client tool timed out"}]
+    assert bridge.pending == 0
 
 
 def test_tool_round_trip_context_fits_deployed_4k_budget():
