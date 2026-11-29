@@ -14,6 +14,7 @@ from typing import Any
 
 from loguru import logger
 from openai import APIStatusError
+from pipecat.adapters.llm.services.open_ai_adapter import OpenAILLMAdapter
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.utils.types import NOT_GIVEN
 from pipecat.utils.errors import ErrorCategory
@@ -66,7 +67,7 @@ def _message_bound(message: dict[str, Any], *, allow_tools: bool = False) -> int
 
 def bound_context(context: LLMContext, *, window: int = CONTEXT_WINDOW_TOKENS,
                   reply: int = REPLY_TOKENS, system_instruction: str = "",
-                  allow_tools: bool = False) -> BudgetReport:
+                  allow_tools: bool = False, adapter: OpenAILLMAdapter | None = None) -> BudgetReport:
     if not (2048 <= window <= CONTEXT_WINDOW_TOKENS and 32 <= reply <= REPLY_TOKENS):
         raise VoiceTurnRejected("Invalid bounded context or reply limit")
     messages = list(context.get_messages())
@@ -80,9 +81,18 @@ def bound_context(context: LLMContext, *, window: int = CONTEXT_WINDOW_TOKENS,
     bound = [_message_bound(m, allow_tools=allow_tools) for m in messages]
     instruction_bytes = len(system_instruction.encode("utf-8"))
     fixed_cost = instruction_bytes + PER_MESSAGE_OVERHEAD_TOKENS + reply + TOKENIZER_SAFETY_TOKENS
+    if allow_tools:
+        tools = (adapter or OpenAILLMAdapter()).from_standard_tools(context.tools)
+        tool_fields = {k: v for k, v in (("tools", tools), ("tool_choice", context.tool_choice))
+                       if v is not NOT_GIVEN and v is not None}
+        if tool_fields:
+            try:
+                fixed_cost += len(json.dumps(tool_fields).encode("utf-8"))
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise VoiceTurnRejected("Unsupported voice tool definitions") from exc
     budget = window - fixed_cost
     if budget < 0:
-        raise VoiceTurnRejected("System instructions exceed the voice context budget")
+        raise VoiceTurnRejected("System instructions and tools exceed the voice context budget")
 
     # Preserve all leading system/developer messages and latest user turn.
     system_end = 0
@@ -96,7 +106,7 @@ def bound_context(context: LLMContext, *, window: int = CONTEXT_WINDOW_TOKENS,
     newest = max(i for i, m in enumerate(messages) if m["role"] == "user")
     keep = list(range(system_end)) + list(range(newest, len(messages)))
     if sum(bound[i] for i in keep) > budget:
-        raise VoiceTurnRejected("The newest user turn exceeds the 8K voice budget")
+        raise VoiceTurnRejected("The newest user turn exceeds the configured voice budget")
 
     # Preserve the most recent history *turns*. Older user and assistant messages
     # are only retained together; avoid dangling oldest assistant messages.
@@ -204,7 +214,7 @@ class GuardedVoiceLLMService(OpenAILLMService):
                 bound_context(
                     context, window=self._context_tokens, reply=self._reply_tokens,
                     system_instruction=self._settings.system_instruction or "",
-                    allow_tools=self._allow_tools,
+                    allow_tools=self._allow_tools, adapter=self.get_llm_adapter(),
                 )
             except VoiceTurnRejected:
                 return await self._reject("Voice conversation exceeded bounded context or contains unsupported content")

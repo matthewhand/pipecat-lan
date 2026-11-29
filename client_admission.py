@@ -55,11 +55,13 @@ class ClientAdmission:
         self._seen_at = now
         return True, name
 
-    def touch(self, client: str, generation: int) -> None:
+    def touch(self, client: str, generation: int) -> bool:
         """Renew only the current, unexpired lease."""
         now = self._clock()
         if self._active == client and generation == self._generation and now - self._seen_at < self._ttl_s:
             self._seen_at = now
+            return True
+        return False
 
     def release(self, client: str, generation: int) -> bool:
         """Release the active slot only for the matching client generation."""

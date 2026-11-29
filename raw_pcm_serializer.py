@@ -42,6 +42,7 @@ class RawPCMSerializer(FrameSerializer):
         self.client_output_sample_rate = client_output_sample_rate
         self._pipeline_input_sample_rate = client_input_sample_rate
         self._carry = b""
+        self._skip_byte = False
         self._input_resampler = create_stream_resampler(
             clear_after_secs=self._params.resampler_clear_after_secs)
         self._output_resampler = create_stream_resampler(
@@ -78,7 +79,13 @@ class RawPCMSerializer(FrameSerializer):
     async def _deserialize_audio(self, data: bytes) -> Frame | None:
         if len(data) > MAX_AUDIO_MESSAGE_BYTES:
             logger.warning("raw_ws dropping oversized audio message ({} bytes)", len(data))
+            # Drop the incomplete sample but keep the stream's byte phase.
+            self._skip_byte = bool((len(self._carry) + self._skip_byte + len(data)) % 2)
+            self._carry = b""
             return None
+        if self._skip_byte and data:
+            data = data[1:]
+            self._skip_byte = False
         data = self._carry + data
         usable = len(data) - (len(data) % 2)
         self._carry = data[usable:]

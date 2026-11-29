@@ -1,22 +1,56 @@
 """Fixture-only tests for the local latency benchmark helpers (issue #8).
 
 No network, microphone, user audio, credentials or live inference here: the
-real loopback benchmark lives in scripts/local_latency_benchmark.py.
+real loopback benchmark lives in local_latency_benchmark.py.
 """
+import asyncio
+import io
 import re
+import wave
 
+import httpx
 import pytest
 
 from local_latency_benchmark import (
     LLM_CANDIDATES,
     build_e2e_result,
     build_report,
+    complete_wav,
+    first_content,
     normalize_transcript,
     summarize,
     transcript_is_correct,
 )
 
 PHRASE = "The front door is closed."
+
+
+def test_stream_parses_json_and_rejects_missing_text():
+    request = httpx.Request("POST", "http://fixture")
+    event = 'data: {"choices": [{"delta": {"content": "yes"}}]}\n\n'
+    assert asyncio.run(first_content(httpx.Response(200, text=event, request=request))) == "yes"
+    with pytest.raises(ValueError, match="no text"):
+        asyncio.run(first_content(httpx.Response(200, text="data: [DONE]", request=request)))
+
+
+@pytest.mark.parametrize("status, truncate", [(200, False), (200, True), (500, False)])
+def test_tts_benchmark_requires_success_and_complete_audio(status, truncate):
+    fixture = io.BytesIO()
+    with wave.open(fixture, "wb") as wav:
+        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+        wav.writeframes(b"\x01\x00" * 4)
+    body = fixture.getvalue()
+
+    async def scenario():
+        transport = httpx.MockTransport(lambda _: httpx.Response(status, content=body[:-2] if truncate else body))
+        async with httpx.AsyncClient(transport=transport) as client:
+            await complete_wav(client, 18081, {})
+
+    if status == 500 or truncate:
+        with pytest.raises(httpx.HTTPStatusError if status == 500 else ValueError):
+            asyncio.run(scenario())
+    else:
+        asyncio.run(scenario())
 
 
 def test_flash_lite_is_the_default_llm_candidate():

@@ -77,7 +77,10 @@ class Settings:
         key = os.getenv("LITELLM_API_KEY", "").strip()
         if not key:
             raise ValueError("LITELLM_API_KEY must be supplied locally (never committed); authentication mode requires verification")
+        stt_model = os.getenv("STT_MODEL", "nemotron-asr").strip()
         tts_model = os.getenv("TTS_MODEL", "qwen3-vd").strip()
+        if not stt_model or not tts_model:
+            raise ValueError("STT_MODEL and TTS_MODEL must be nonempty")
         tts_instructions = os.getenv("TTS_INSTRUCTIONS", "").strip()
         if tts_model == "qwen3-vd" and not tts_instructions:
             raise ValueError("VoiceDesign TTS requires nonempty TTS_INSTRUCTIONS")
@@ -90,7 +93,7 @@ class Settings:
             raise ValueError("Voice LLM context too small for output and safety reserves")
         return cls(
             llm, model, key, stt,
-            os.getenv("STT_MODEL", "nemotron-asr").strip(),
+            stt_model,
             hub, tts_model,
             os.getenv("TTS_VOICE", "").strip(),
             tts_instructions,

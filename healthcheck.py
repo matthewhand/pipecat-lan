@@ -15,13 +15,19 @@ URLS = (
 )
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def main() -> int:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     for url in URLS:
         try:
-            with urllib.request.urlopen(url, timeout=3) as response:
+            with opener.open(url, timeout=1) as response:
                 if response.status != 200:
                     return 1
-        except Exception:
+        except OSError:
             return 1
     return 0
 

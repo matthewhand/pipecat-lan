@@ -21,6 +21,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import stat
 import sys
 import time
 import wave
@@ -158,11 +160,15 @@ class SpeakerSink(AudioSink):
             raise result
 
 
-async def _receiver(ws, sink: AudioSink, state: dict, capture=None):
+class AdmissionError(RuntimeError):
+    pass
+
+
+async def _receiver(ws, sink: AudioSink, state: dict, capture=None, ready=None):
     async for message in ws:
         now = time.monotonic()
         if isinstance(message, bytes):
-            if capture is not None and capture.epoch is None:
+            if (ready is not None and not ready.is_set()) or (capture is not None and capture.epoch is None):
                 continue
             if state["first_audio_at"] is None:
                 state["first_audio_at"] = now
@@ -179,7 +185,11 @@ async def _receiver(ws, sink: AudioSink, state: dict, capture=None):
         state["last_rx_at"] = now
         log_event(event)
         kind = event.get("type")
+        if kind == "error" and event.get("code") in {"busy", "lease_lost"}:
+            raise AdmissionError(event["code"])
         if kind == "ready":
+            if ready is not None:
+                ready.set()
             if capture is not None and capture.epoch is None:
                 capture.epoch = object()
             out_rate = event.get("output", {}).get("sample_rate")
@@ -194,6 +204,21 @@ async def _receiver(ws, sink: AudioSink, state: dict, capture=None):
             state["transcripts"].append(event.get("text", ""))
 
 
+async def _wait_ready(ready, receiver):
+    waiter = asyncio.create_task(ready.wait())
+    try:
+        done, _ = await asyncio.wait((waiter, receiver), timeout=10,
+                                     return_when=asyncio.FIRST_COMPLETED)
+        if receiver in done:
+            receiver.result()
+            raise AdmissionError("closed before ready")
+        if waiter not in done:
+            raise asyncio.TimeoutError("no ready reply")
+    finally:
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+
+
 async def _app_pinger(ws):
     n = 0
     while True:
@@ -205,6 +230,8 @@ async def _app_pinger(ws):
 async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, out_rate=None,
                    chunk_ms=20, realtime=True, tail_seconds=3.0, idle_exit=4.0, max_seconds=60.0) -> dict:
     """Stream one WAV, wait for the reply audio to go quiet, return a summary."""
+    if chunk_ms < 1:
+        raise ValueError("chunk_ms must be positive")
     pcm, wav_rate = read_wav_pcm(wav)
     if wav_rate != rate:
         raise ValueError(f"WAV is {wav_rate} Hz but --rate is {rate}; resample first (e.g. sox in.wav -r {rate} out.wav)")
@@ -212,34 +239,46 @@ async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, o
     state = {"rate": rate, "first_audio_at": None, "received_audio_bytes": 0,
              "last_rx_at": None, "transcripts": []}
     started = time.monotonic()
-    async with websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
-                                  ping_timeout=PING_SECONDS) as ws:
-        receiver = asyncio.create_task(_receiver(ws, sink, state))
-        await ws.send(json.dumps({"type": "hello", "client": "raw_ws_client", "sample_rate": rate}))
-        sent = 0
-        for chunk in chunks(pcm, rate, chunk_ms):
-            await ws.send(chunk)
-            sent += len(chunk)
-            if realtime:
-                await asyncio.sleep(len(chunk) / 2 / rate)
-        # Trailing silence lets server-side VAD detect end of speech.
-        silence = b"\x00" * (int(rate * chunk_ms / 1000) * 2)
-        tail_end = time.monotonic() + tail_seconds
-        speech_end = time.monotonic()
-        while time.monotonic() < tail_end:
-            await ws.send(silence)
-            await asyncio.sleep(chunk_ms / 1000)
-        # Keep feeding silence (as a live mic would) until the reply finishes.
-        deadline = started + max_seconds
-        while time.monotonic() < deadline and not receiver.done():
-            last = state["last_rx_at"]
-            if state["first_audio_at"] and last and time.monotonic() - last > idle_exit:
-                break
-            await ws.send(silence)
-            await asyncio.sleep(chunk_ms / 1000)
-        receiver.cancel()
-        await asyncio.gather(receiver, return_exceptions=True)
-    sink.close()
+    try:
+        async with websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
+                                      ping_timeout=PING_SECONDS) as ws:
+            await ws.send(json.dumps({"type": "hello", "client": "raw_ws_client", "sample_rate": rate}))
+            ready = asyncio.Event()
+            receiver = asyncio.create_task(_receiver(ws, sink, state, ready=ready))
+            pinger = None
+            try:
+                await _wait_ready(ready, receiver)
+                pinger = asyncio.create_task(_app_pinger(ws))
+                sent = 0
+                for chunk in chunks(pcm, rate, chunk_ms):
+                    if receiver.done():
+                        receiver.result()
+                        raise AdmissionError("closed while sending audio")
+                    await ws.send(chunk)
+                    sent += len(chunk)
+                    if realtime:
+                        await asyncio.sleep(len(chunk) / 2 / rate)
+                silence = b"\x00" * (int(rate * chunk_ms / 1000) * 2)
+                speech_end = time.monotonic()
+                deadline = started + max_seconds
+                while time.monotonic() < deadline and not receiver.done():
+                    now = time.monotonic()
+                    last = state["last_rx_at"]
+                    if now >= speech_end + tail_seconds and state["first_audio_at"] and last and now - last > idle_exit:
+                        break
+                    if pinger.done():
+                        pinger.result()
+                    await ws.send(silence)
+                    await asyncio.sleep(chunk_ms / 1000)
+                if receiver.done():
+                    receiver.result()
+            finally:
+                tasks = (receiver, pinger) if pinger is not None else (receiver,)
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    finally:
+        sink.close()
     first = state["first_audio_at"]
     return {
         "sent_audio_bytes": sent,
@@ -261,13 +300,32 @@ class CaptureQueue:
             self.queue.get_nowait()
 
 
-async def _stdin_reader(capture: CaptureQueue, chunk_bytes: int):
+async def _read_stdin(size: int) -> bytes:
+    fd = sys.stdin.fileno()
+    if stat.S_ISREG(os.fstat(fd).st_mode):
+        return os.read(fd, size)
     loop = asyncio.get_running_loop()
+    data = bytearray()
+    while len(data) < size:
+        readable = asyncio.Event()
+        loop.add_reader(fd, readable.set)
+        try:
+            await readable.wait()
+        finally:
+            loop.remove_reader(fd)
+        chunk = os.read(fd, size - len(data))
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
+async def _stdin_reader(capture: CaptureQueue, chunk_bytes: int):
     queue = capture.queue
     try:
         while True:
             epoch = capture.epoch
-            data = await loop.run_in_executor(None, sys.stdin.buffer.read, chunk_bytes)
+            data = await _read_stdin(chunk_bytes)
             if not data:
                 break
             if epoch is not None and epoch is capture.epoch:
@@ -304,14 +362,17 @@ async def run_stdin(url: str, *, out=None, rate=16000, out_rate=None, chunk_ms=2
             try:
                 async with websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
                                               ping_timeout=PING_SECONDS, open_timeout=10) as ws:
-                    backoff = 1.0
                     log_event({"type": "client_connected", "url": url})
                     await ws.send(json.dumps({"type": "hello", "client": "raw_ws_client", "sample_rate": rate}))
-                    receiver = asyncio.create_task(_receiver(ws, sink, state, capture))
-                    pinger = asyncio.create_task(_app_pinger(ws))
-                    sender = asyncio.create_task(_send_stdin(ws, capture.queue))
-                    tasks = (receiver, pinger, sender)
+                    ready = asyncio.Event()
+                    receiver = asyncio.create_task(_receiver(ws, sink, state, capture, ready))
+                    tasks = (receiver,)
                     try:
+                        await _wait_ready(ready, receiver)
+                        backoff = 1.0
+                        pinger = asyncio.create_task(_app_pinger(ws))
+                        sender = asyncio.create_task(_send_stdin(ws, capture.queue))
+                        tasks += (pinger, sender)
                         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                         for task in done:
                             task.result()
@@ -324,7 +385,7 @@ async def run_stdin(url: str, *, out=None, rate=16000, out_rate=None, chunk_ms=2
                             task.cancel()
                         await asyncio.gather(*tasks, return_exceptions=True)
                         await sink.interrupt()
-            except (OSError, asyncio.TimeoutError, WebSocketException) as exc:
+            except (AdmissionError, OSError, asyncio.TimeoutError, WebSocketException) as exc:
                 log_event({"type": "client_disconnected", "error": exc.__class__.__name__})
             if not reconnect or reader.done():
                 break
@@ -365,10 +426,14 @@ def main(argv=None):
         asyncio.run(run_stdin(args.url, out=args.out, rate=args.rate, out_rate=args.out_rate,
                               chunk_ms=args.chunk_ms, reconnect=args.reconnect, speaker_device=args.speaker_device))
         return 0
-    summary = asyncio.run(run_once(
-        args.url, wav=args.wav, out=args.out, out_wav=args.out_wav, rate=args.rate,
-        out_rate=args.out_rate, chunk_ms=args.chunk_ms, realtime=not args.no_realtime,
-        tail_seconds=args.tail_seconds, idle_exit=args.idle_exit, max_seconds=args.max_seconds))
+    try:
+        summary = asyncio.run(run_once(
+            args.url, wav=args.wav, out=args.out, out_wav=args.out_wav, rate=args.rate,
+            out_rate=args.out_rate, chunk_ms=args.chunk_ms, realtime=not args.no_realtime,
+            tail_seconds=args.tail_seconds, idle_exit=args.idle_exit, max_seconds=args.max_seconds))
+    except (AdmissionError, OSError, asyncio.TimeoutError, WebSocketException) as exc:
+        log_event({"type": "client_disconnected", "error": exc.__class__.__name__})
+        return 1
     log_event({"type": "client_summary", **summary})
     return 0 if summary["received_audio_bytes"] else 1
 

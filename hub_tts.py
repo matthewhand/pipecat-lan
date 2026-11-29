@@ -171,7 +171,7 @@ class HubWavTTSService(TTSService):
                 pcm_bytes / (self.output_sample_rate * 2) * 1000,
                 (time.monotonic() - started) * 1000,
             )
-        except (ValueError, wave.Error) as exc:
+        except (ValueError, EOFError, wave.Error) as exc:
             logger.warning("Local hub TTS audio was rejected: {}", str(exc)[:160])
             yield ErrorFrame(error=f"Local hub TTS failed: {type(exc).__name__}")
         except (aiohttp.ClientError, TimeoutError) as exc:

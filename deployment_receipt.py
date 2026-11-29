@@ -44,7 +44,7 @@ def identity_state(expected: dict, observed: dict | None) -> dict:
         return {"state": "unknown", "differences": list(IDENTITY_FIELDS)}
     missing = [field for field in IDENTITY_FIELDS if not _present(observed.get(field))]
     mismatch = [field for field in IDENTITY_FIELDS
-                if field not in missing and _safe(str(observed[field])) != _safe(str(expected.get(field)))]
+                if field not in missing and observed[field] != expected.get(field)]
     return {"state": _classify(missing, mismatch, IDENTITY_FIELDS),
             "differences": missing + mismatch}
 
@@ -57,7 +57,7 @@ def alias_state(expected: dict, observed: dict | None) -> dict:
         return {"state": "unknown", "effective": effective, "differences": list(ALIAS_ROLES)}
     missing = [role for role in ALIAS_ROLES if not _present(observed.get(role))]
     mismatch = [role for role in ALIAS_ROLES
-                if role not in missing and effective[role] != _safe(expected.get(role))]
+                if role not in missing and observed[role] != expected.get(role)]
     return {"state": _classify(missing, mismatch, ALIAS_ROLES),
             "effective": effective, "differences": missing + mismatch}
 

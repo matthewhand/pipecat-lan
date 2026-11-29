@@ -2,6 +2,7 @@
 import asyncio
 import io
 import json
+import os
 import sys
 import wave
 from contextlib import asynccontextmanager
@@ -116,6 +117,84 @@ class FakeSocket:
         return message
 
 
+def test_wav_busy_exits_without_sending_audio(tmp_path, monkeypatch):
+    async def scenario():
+        ws = FakeSocket()
+        ws.incoming.put_nowait(b"premature")
+        ws.incoming.put_nowait('{"type":"error","code":"busy"}')
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            yield ws
+
+        monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
+        wav = tmp_path / "input.wav"
+        wav.write_bytes(wav_bytes())
+        with pytest.raises(raw_ws_client.AdmissionError, match="busy"):
+            await raw_ws_client.run_once("ws://fixture", wav=wav)
+        assert json.loads(ws.sent.get_nowait())["type"] == "hello"
+        assert ws.sent.empty()
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
+
+
+def test_wav_cli_logs_os_error_without_traceback(monkeypatch, capsys):
+    async def fail(*args, **kwargs):
+        raise OSError("fixture error")
+
+    monkeypatch.setattr(raw_ws_client, "run_once", fail)
+    assert raw_ws_client.main(["ws://fixture", "--wav", "fixture.wav"]) == 1
+    assert json.loads(capsys.readouterr().err) == {"type": "client_disconnected", "error": "OSError"}
+
+
+def test_stdin_reconnects_after_busy_and_lost_lease(monkeypatch):
+    async def scenario():
+        busy, expired, final = FakeSocket(), FakeSocket(), FakeSocket()
+        busy.incoming.put_nowait('{"type":"error","code":"busy"}')
+        sockets = iter((busy, expired, final))
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            yield next(sockets)
+
+        async def read(size):
+            await asyncio.Future()
+
+        monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
+        monkeypatch.setattr(raw_ws_client, "_read_stdin", read)
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(raw_ws_client.run_stdin("ws://fixture", reconnect=True))
+            assert json.loads(await busy.sent.get())["type"] == "hello"
+            assert json.loads(await expired.sent.get())["type"] == "hello"
+            expired.incoming.put_nowait('{"type":"ready"}')
+            await expired.reading.get()
+            await expired.reading.get()
+            expired.incoming.put_nowait('{"type":"error","code":"lease_lost"}')
+            assert json.loads(await final.sent.get())["type"] == "hello"
+            assert busy.sent.empty() and expired.sent.empty()
+            task.cancel()
+
+    asyncio.run(asyncio.wait_for(scenario(), 5))
+
+
+def test_pipe_read_is_cancellable_without_closing_writer(monkeypatch):
+    async def scenario(reader):
+        monkeypatch.setattr(raw_ws_client.sys, "stdin", reader)
+        task = asyncio.create_task(raw_ws_client._read_stdin(640))
+        await asyncio.sleep(0)
+        assert not task.done()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    fd, writer = os.pipe()
+    try:
+        with os.fdopen(fd, "rb") as reader:
+            asyncio.run(asyncio.wait_for(scenario(reader), 2))
+    finally:
+        os.close(writer)
+
+
 def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
     async def scenario():
         first, second = FakeSocket(), FakeSocket()
@@ -126,13 +205,13 @@ def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
         async def connect(*args, **kwargs):
             yield next(sockets)
 
-        def read_in_executor(executor, function, size):
+        async def read_stdin(size):
             result = asyncio.get_running_loop().create_future()
             reads.put_nowait(result)
-            return result
+            return await result
 
         monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
-        monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", read_in_executor)
+        monkeypatch.setattr(raw_ws_client, "_read_stdin", read_stdin)
         task = asyncio.create_task(raw_ws_client.run_stdin("ws://fixture", reconnect=True))
         try:
             assert json.loads(await first.sent.get())["type"] == "hello"
@@ -275,14 +354,14 @@ def test_capture_drops_oldest_chunk_without_blocking(monkeypatch):
         chunks = iter((b"oldest", b"older", b"newest"))
         reading = asyncio.Event()
 
-        async def read(executor, function, size):
+        async def read(size):
             chunk = next(chunks, None)
             if chunk is not None:
                 return chunk
             reading.set()
             return b""
 
-        monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", read)
+        monkeypatch.setattr(raw_ws_client, "_read_stdin", read)
         task = asyncio.create_task(raw_ws_client._stdin_reader(capture, 640))
         await reading.wait()
         assert await capture.queue.get() == b"older"
