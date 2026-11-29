@@ -385,10 +385,12 @@ def test_snapshot_target_and_ttl_boundary(monkeypatch):
     assert seen == [19001, 19001]
 
 
-def test_duplicate_normalization():
-    assert readiness._load_urls_from_raw(
-        '["http://127.0.0.1:19001","http://127.0.0.1:19001/"]'
-    ) == (None, "invalid_targets")
+@pytest.mark.parametrize("urls", [
+    ["http://127.0.0.1:19001", "http://127.0.0.1:19001/"],
+    ["http://[::1]:19001/v1", "http://[0:0:0:0:0:0:0:1]:19001/v1"],
+])
+def test_duplicate_normalization(urls):
+    assert readiness._load_urls_from_raw(json.dumps(urls)) == (None, "invalid_targets")
 
 
 @pytest.mark.parametrize("body", [

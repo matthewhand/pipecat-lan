@@ -42,6 +42,16 @@ def test_alias_state_reports_effective_local_routes():
     assert alias_state(EXPECTED_ALIASES, None)["state"] == "unknown"
 
 
+def test_redaction_does_not_hide_drift_and_full_image_ids_are_compared():
+    expected = {**EXPECTED_IDENTITY, "image_id": "sha256:" + "a" * 64}
+    observed = {**expected, "image_id": "sha256:" + "b" * 64}
+    assert identity_state(expected, observed)["differences"] == ["image_id"]
+    aliases = alias_state({**EXPECTED_ALIASES, "tts": "secret-a"},
+                          {**EXPECTED_ALIASES, "tts": "secret-b"})
+    assert aliases["differences"] == ["tts"]
+    assert aliases["effective"]["tts"] == "[redacted]"
+
+
 def test_alias_values_are_redacted_instead_of_leaking_credentials():
     observed = {**EXPECTED_ALIASES, "tts": "voice key=do-not-print secret"}
     state = alias_state(EXPECTED_ALIASES, observed)

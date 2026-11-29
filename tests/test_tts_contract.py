@@ -201,9 +201,11 @@ def test_buffered_audio_does_not_open_context_before_wav_is_ready(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_truncated_wav_is_an_explicit_error(monkeypatch):
-    result, _, _ = fake_test(monkeypatch, wav_fixture(rate=24000)[:-2])
+@pytest.mark.parametrize("data", [b"RIFF", wav_fixture(rate=24000)[:-2]])
+def test_truncated_wav_is_an_explicit_error(monkeypatch, data):
+    result, _, svc = fake_test(monkeypatch, data)
     assert len(result) == 1 and isinstance(result[0], ErrorFrame)
+    assert not svc.audio_context_available("fictional-turn")
 
 
 def test_cancel_during_buffered_synthesis_does_not_create_late_audio(monkeypatch):

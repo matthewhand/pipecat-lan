@@ -194,6 +194,7 @@ class ClientToolBridge:
         self._send = send
         self._timeout_s = timeout_s
         self._pending: dict[str, asyncio.Future] = {}
+        self._closed_reason: str | None = None
 
     @property
     def pending(self) -> int:
@@ -206,50 +207,55 @@ class ClientToolBridge:
         fut.set_result(result)
         return True
 
+    async def _notify_cancel(self, call_id: str) -> None:
+        try:
+            async with asyncio.timeout(min(1.0, self._timeout_s)):
+                await self._send({"label": RTVI_LABEL, "type": "llm-function-call-cancel",
+                                  "data": {"tool_call_id": call_id}})
+        except Exception:
+            logger.warning("client_tool cancel send failed")
+
     async def cancel_all(self, *, reason: str = "client disconnected") -> None:
-        """Release every pending call on disconnect or session end."""
-        pending = list(self._pending.items())
-        for tool_call_id, fut in pending:
+        """Settle all pending calls before attempting best-effort notifications."""
+        self._closed_reason = reason
+        pending, self._pending = self._pending, {}
+        cancelled = []
+        for call_id, fut in pending.items():
             if not fut.done():
                 fut.set_result({"ok": False, "error": reason})
-            try:
-                await self._send({"label": RTVI_LABEL, "type": "llm-function-call-cancel",
-                                  "data": {"tool_call_id": tool_call_id}})
-            except Exception:
-                logger.warning("client_tool cancel send failed id={}", tool_call_id)
-        self._pending.clear()
+                cancelled.append(call_id)
+        await asyncio.gather(*(self._notify_cancel(call_id) for call_id in cancelled))
 
     async def handle(self, params) -> None:
         call_id = params.tool_call_id
+        if self._closed_reason is not None or call_id in self._pending:
+            await params.result_callback({"ok": False, "error": self._closed_reason or "duplicate client tool call"})
+            return
         fut = asyncio.get_running_loop().create_future()
         self._pending[call_id] = fut
         try:
             try:
-                await self._send({"label": RTVI_LABEL, "type": "llm-function-call", "data": {
-                    "function_name": params.function_name,
-                    "tool_call_id": call_id,
-                    "args": dict(params.arguments or {}),
-                }})
-            except Exception:
-                logger.warning("client_tool send failed name={}", params.function_name)
-                await params.result_callback({"ok": False, "error": "client tool unavailable"})
-                return
-            try:
-                result = await asyncio.wait_for(fut, self._timeout_s)
-            except (TimeoutError, asyncio.TimeoutError):
+                async with asyncio.timeout(self._timeout_s):
+                    await self._send({"label": RTVI_LABEL, "type": "llm-function-call", "data": {
+                        "function_name": params.function_name,
+                        "tool_call_id": call_id,
+                        "args": dict(params.arguments or {}),
+                    }})
+                    result = await fut
+            except TimeoutError:
                 logger.warning("client_tool timeout name={} seconds={}",
                                params.function_name, self._timeout_s)
-                try:
-                    await self._send({"label": RTVI_LABEL, "type": "llm-function-call-cancel",
-                                      "data": {"tool_call_id": call_id}})
-                except Exception:
-                    logger.warning("client_tool cancel send failed id={}", call_id)
-                await params.result_callback({"ok": False, "error": "client tool timed out"})
-                return
-            logger.info("client_tool result name={}", params.function_name)
+                result = {"ok": False, "error": self._closed_reason or "client tool timed out"}
+                if self._closed_reason is None:
+                    fut.cancel()
+                    await self._notify_cancel(call_id)
+            except Exception:
+                logger.warning("client_tool send failed name={}", params.function_name)
+                result = {"ok": False, "error": self._closed_reason or "client tool unavailable"}
             await params.result_callback(_cap_result(result))
         finally:
-            self._pending.pop(call_id, None)
+            if self._pending.get(call_id) is fut:
+                self._pending.pop(call_id)
 
 
 class ClientToolRTVIProcessor(RTVIProcessor):

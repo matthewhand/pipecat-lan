@@ -4,6 +4,7 @@ import functools
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
@@ -311,16 +312,11 @@ def test_cap_result_stays_valid_json_within_byte_limit():
 
 
 @run_async
-async def test_asyncio_timeout_returns_structured_error(monkeypatch):
+async def test_asyncio_timeout_returns_structured_error():
     async def send(message):
-        pass
+        await asyncio.Future()
 
     bridge = ct.ClientToolBridge(send, timeout_s=0.01)
-
-    async def fake_wait_for(future, timeout):
-        raise asyncio.TimeoutError()
-
-    monkeypatch.setattr(ct.asyncio, "wait_for", fake_wait_for)
     results = []
 
     async def result_callback(value):
@@ -349,6 +345,25 @@ def test_tool_round_trip_context_fits_deployed_4k_budget():
                   allow_tools=s.allow_tools)
 
 
+def test_oversized_catalogue_does_not_reach_provider():
+    from pipecat.processors.aggregators.llm_context import LLMContext
+    from voice_policy import GuardedVoiceLLMService
+
+    async def scenario():
+        setup = ct.session_llm_setup({"tools": [tool(f"t{i}", desc="x" * 600) for i in range(8)]},
+                                     has_vision=False)
+        context = LLMContext(messages=[{"role": "user", "content": "hello"}], tools=setup.tools)
+        service = GuardedVoiceLLMService(api_key="fixture", context_tokens=4096, allow_tools=True)
+        service._client.chat.completions.create = AsyncMock()
+        service.push_error = AsyncMock()
+        await service._process_context(context)
+        service._client.chat.completions.create.assert_not_awaited()
+        service.push_error.assert_awaited_once()
+        await service._client.close()
+
+    asyncio.run(scenario())
+
+
 def test_robot_sized_catalogue_is_kept_whole():
     # Reachy advertised 34 tools (~22 KB) on the first live session; keep
     # headroom for gated rover tools instead of silently dropping the tail.
@@ -358,18 +373,15 @@ def test_robot_sized_catalogue_is_kept_whole():
 
 
 @run_async
-async def test_timeout_sends_rtvi_cancel_before_error(monkeypatch):
+async def test_timeout_sends_rtvi_cancel_before_error():
     sent = []
 
     async def send(message):
         sent.append(message)
+        if message["type"] == "llm-function-call-cancel":
+            await asyncio.Future()
 
     bridge = ct.ClientToolBridge(send, timeout_s=0.01)
-
-    async def fake_wait_for(future, timeout):
-        raise asyncio.TimeoutError()
-
-    monkeypatch.setattr(ct.asyncio, "wait_for", fake_wait_for)
     results = []
 
     async def result_callback(value):
@@ -408,6 +420,35 @@ async def test_cancel_all_clears_pending_on_disconnect():
     assert bridge.pending == 0
     assert results == [{"ok": False, "error": "client disconnected"}]
     assert any(m.get("type") == "llm-function-call-cancel" for m in sent)
+
+
+@run_async
+async def test_shutdown_settles_calls_before_cancel_send_completes():
+    call_sent, cancelling, allow_cancel = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def send(message):
+        if message["type"] == "llm-function-call":
+            call_sent.set()
+        else:
+            cancelling.set()
+            await allow_cancel.wait()
+
+    bridge = ct.ClientToolBridge(send, timeout_s=30)
+    first, late = AsyncMock(), AsyncMock()
+    call = asyncio.create_task(bridge.handle(SimpleNamespace(
+        tool_call_id="first", function_name="fixture", arguments={}, result_callback=first)))
+    await asyncio.wait_for(call_sent.wait(), 2)
+    shutdown = asyncio.create_task(bridge.cancel_all())
+    try:
+        await asyncio.wait_for(cancelling.wait(), 2)
+        await asyncio.wait_for(bridge.handle(SimpleNamespace(tool_call_id="late", result_callback=late)), 2)
+        await asyncio.wait_for(call, 2)
+        assert bridge.pending == 0
+        for callback in (first, late):
+            callback.assert_awaited_once_with({"ok": False, "error": "client disconnected"})
+    finally:
+        allow_cancel.set()
+        await shutdown
 
 
 @pytest.mark.parametrize("frame_type", [ct.CancelFrame, ct.EndFrame, ct.StopFrame])

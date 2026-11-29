@@ -1,5 +1,11 @@
 """Fixture-only checks for the single consolidated deploy configuration."""
 from pathlib import Path
+from unittest.mock import MagicMock
+from urllib.error import URLError
+
+import pytest
+
+import healthcheck
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,6 +32,24 @@ def test_healthcheck_covers_pipecat_stt_and_tts():
     assert "PIPECAT_PORT" in script
     assert "18083/v1/models" in script
     assert "18081/v1/models" in script
+
+
+@pytest.mark.parametrize("failure", [None, 302, URLError("unreachable")])
+def test_healthcheck_uses_direct_bounded_probes(monkeypatch, failure):
+    opener = MagicMock()
+    response = opener.open.return_value.__enter__.return_value
+    response.status = 200 if failure is None else failure
+    if isinstance(failure, Exception):
+        opener.open.side_effect = failure
+    build = MagicMock(return_value=opener)
+    monkeypatch.setattr(healthcheck.urllib.request, "build_opener", build)
+    assert healthcheck.main() == int(failure is not None)
+    proxy, redirects = build.call_args.args
+    assert proxy.proxies == {}
+    assert redirects.redirect_request(None, None, 302, None, None, "http://fixture") is None
+    expected_urls = healthcheck.URLS if failure is None else healthcheck.URLS[:1]
+    assert [call.args[0] for call in opener.open.call_args_list] == list(expected_urls)
+    assert all(call.kwargs == {"timeout": 1} for call in opener.open.call_args_list)
 
 
 def test_dockerfile_copies_every_runtime_module():

@@ -170,7 +170,7 @@ def test_connection_bound_heartbeat_and_bye():
     assert impostor.hello()["code"] == "busy"
 
     clock[0] = 51.0
-    control_reply({"type": "ping"}, **RATES, admission=admission, lease=kiosk.lease)
+    assert control_reply({"type": "ping"}, **RATES, admission=admission, lease=kiosk.lease)["code"] == "lease_lost"
     assert impostor.hello()["type"] == "ready"
     kiosk.bye()
     assert admission.active_client == "kiosk"

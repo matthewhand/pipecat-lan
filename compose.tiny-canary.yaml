@@ -1,6 +1,9 @@
 services:
   pipecat:
-    image: pipecat-lan:busy-retry-20261103
+    image: pipecat-lan:tiny-canary-local
+    build:
+      context: .
+      dockerfile: Dockerfile
     pull_policy: never
     network_mode: host
     env_file: .env
@@ -14,10 +17,6 @@ services:
       LLM_TURN_TIMEOUT_SECONDS: "${PIPECAT_CANARY_TURN_TIMEOUT:-12}"
       LLM_MAX_REPLY_TOKENS: "${PIPECAT_CANARY_REPLY_TOKENS:-96}"
     command: ["-t", "webrtc", "--host", "127.0.0.1", "--port", "8188"]
-    volumes:
-      - ./bot.py:/app/bot.py:ro
-      - ./config.py:/app/config.py:ro
-      - ./voice_policy.py:/app/voice_policy.py:ro
     init: true
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]

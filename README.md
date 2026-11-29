@@ -33,11 +33,12 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 
 ## P0.5 voice safety (source-only)
 
-- Host-only defaults are `LITELLM_MODEL=tiny` and `LLM_CONTEXT_TOKENS=8192`. The live Ubuntu-Max Compose override selects `local` and `4096`.
+- Source defaults are `LITELLM_MODEL=flash-lite` and `LLM_CONTEXT_TOKENS=8192`. The Ubuntu-Max Compose override defaults to `flash-lite` and a 4,096-token window.
 - The context limit includes system
-  instructions, whole text turns, reply reservation and conservative safety headroom.
-  The bound uses UTF-8 byte counts, **not** a model-specific tokenizer; oversized
-  latest user turns and unsupported tools/multimodal payloads fail closed.
+  instructions, serialized tool definitions, whole text turns, reply reservation,
+  and safety headroom. The bound uses UTF-8 byte counts, **not** a model-specific
+  tokenizer. Large tool catalogues can be accepted during setup but rejected at
+  inference; advertise only the tools needed for the session.
 - `LLM_MAX_REPLY_TOKENS=512` sets Pipecat's `max_completion_tokens`, with
   `stream=True` where supported. A single per-process LLM generation is allowed.
 - The OpenAI SDK makes **zero** automatic retries; visible 429s open a per-process
@@ -57,7 +58,7 @@ docker compose -f compose.yaml -f compose.ubuntu-max.yaml ps
 docker compose -f compose.yaml -f compose.ubuntu-max.yaml logs -f pipecat
 ```
 
-The Ubuntu-Max override uses host networking, so there is no Docker `ports:` mapping; Pipecat binds directly to `10.0.0.30:8186`. Host mode preserves loopback model-service access and LAN-routable WebRTC ICE. The generic base Compose file maps only the UI/API TCP port to loopback.
+The Ubuntu-Max override uses host networking, so there is no Docker `ports:` mapping; Pipecat binds directly to `10.0.0.30:8186`. Host mode preserves loopback model-service access and LAN-routable WebRTC ICE. Use `compose.yaml` as a merge base, not a standalone deployment: its bridge-networked service cannot reach the host’s loopback model services.
 
 ## Voice health
 
@@ -147,7 +148,7 @@ endpoint (`--voice http://<max>:8186/api/offer`), only while Carousel shows.
 If the bot only accepts one session at a time, a kiosk session and a Mac
 avatar session will contend. The raw WebSocket transport now admits one voice
 client at a time: a second `hello` gets a `busy` error naming the active client,
-and the caller waits and reconnects after release. Re-`hello` from the admitted
+and a cooperating caller can reconnect with backoff. Re-`hello` from the admitted
 client is idempotent. Synthetic fixture coverage is in
 `tests/test_two_client_admission.py`; physical kiosk/browser acceptance is still
 a separate exercise.
@@ -161,6 +162,9 @@ limit, a 12-second admitted LLM deadline and a 96-token reply cap. Queue
 time is logged separately.
 
 ```sh
+# Build the canary from this checkout before starting either route.
+docker compose -p pipecat-tiny-canary -f compose.tiny-canary.yaml build pipecat
+
 # Baseline through the existing LiteLLM tiny group (can incur provider charges).
 docker compose -p pipecat-tiny-canary -f compose.tiny-canary.yaml up -d --wait pipecat
 
@@ -199,7 +203,7 @@ WebRTC/Playground service is unchanged.
 docker run -d --rm --name pipecat-ws --network host --init --user 1000:1000 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL \
   --security-opt no-new-privileges:true --env-file .env \
-  -v "$PWD":/app:ro pipecat-lan:busy-retry-20261103 \
+  -v "$PWD":/app:ro pipecat-lan:consolidated-20261128 \
   -t websocket --host 10.0.0.30 --port 8187
 ```
 
@@ -230,7 +234,7 @@ Client → server:
 | `type` | Fields | Server reply |
 | --- | --- | --- |
 | `hello` | `client` (session identity), optional `sample_rate` | `ready` with `session`, or `busy` error naming the active client |
-| `ping` | optional `id` (any JSON value) | `{"type":"pong","id":<same>,"server_time":<unix seconds>}` |
+| `ping` | optional `id` (any JSON value) | `pong` with the same `id` and `server_time`, or `lease_lost` if the admitted lease expired or was replaced |
 | `bye` | none required | `bye`, releasing only this connection's admitted slot |
 | `image` | `jpeg_b64` (base64 JPEG), optional `prompt` | **Reserved** for the vision step. Today it replies `{"type":"error","code":"not_implemented","for":"image",...}` |
 | anything else | | `{"type":"error","code":"unknown_type","for":"<type>",...}` |
@@ -261,7 +265,9 @@ Server → client events, sent unprompted:
 - Send JSON `ping` messages about every 10 s. They renew the calling connection's
   raw-WS admission lease (`PIPECAT_ADMISSION_TTL_S`, default 300 s); WebSocket
   protocol pings alone do not renew it. Reconnect with backoff and send `hello`
-  again after a disconnect. The reference client does this with `--reconnect`.
+  again after a disconnect. The reference stdin client does this with `--reconnect`,
+  also retrying after `busy` or `lease_lost`. The one-shot WAV client fails rather
+  than sending audio before `ready`.
 - Admission is a raw-WS control handshake for cooperating clients, not
   authentication or a server-side gate on binary audio. It does not apply to WebRTC.
 

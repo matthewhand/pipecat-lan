@@ -78,12 +78,13 @@ def _load_urls_from_raw(raw: str | None) -> tuple[list[str] | None, str]:
         return None, "invalid_targets"
     if any(not isinstance(x, str) for x in arr):
         return None, "invalid_targets"
-    normalized = [x.rstrip("/") for x in arr]
-    if len(set(normalized)) != len(normalized):
-        return None, "invalid_targets"
     if any(not _valid_url(x) for x in arr):
         return None, "invalid_targets"
-    return normalized, "ok"
+    parsed = [urlparse(x) for x in arr]
+    targets = {(ipaddress.ip_address(p.hostname), p.port, p.path.rstrip("/")) for p in parsed}
+    if len(targets) != len(arr):
+        return None, "invalid_targets"
+    return [x.rstrip("/") for x in arr], "ok"
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

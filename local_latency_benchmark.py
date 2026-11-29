@@ -1,14 +1,19 @@
 """Local-only latency benchmark for short-voice replies (issue #8).
 
-All probes target loopback services already running on ubuntu-max. The fixture
-speech is generated locally by TTS from a fictional phrase; no user audio,
-microphone, credentials, LAN binding or cloud provider is used. The report
-contains timings and states only, never transcripts or secrets.
+The CLI targets loopback services on Ubuntu-Max and uses synthetic fixture
+speech. A loopback gateway may still route to a paid or remote provider; verify
+its routing and obtain approval before running inference. The report omits
+transcripts and credentials.
 """
+import argparse
 import asyncio
+import io
+import json
 import re
 import statistics
 import time
+import wave
+from datetime import date
 
 import httpx
 
@@ -79,11 +84,11 @@ def build_report(candidates: list[dict], e2e: dict, *, evidence_date: str,
         ))
     lines += [
         "",
-        "## End to end (end of speech to first reply audio)",
+        "## Estimated pipeline latency (STT + first text token + complete WAV)",
         "",
         f"- STT: {e2e['stt']:.3f} s",
         f"- LLM first token: {e2e['llm']:.3f} s",
-        f"- TTS first audio: {e2e['tts']:.3f} s",
+        f"- TTS complete WAV: {e2e['tts']:.3f} s",
         f"- Total: {e2e['total']:.3f} s (target < {e2e['target']:.3f} s: "
         f"{'met' if e2e['meets_target'] else 'not met'})",
         "",
@@ -104,10 +109,20 @@ async def benchmark_stt(client, port: int, model: str, wav_path: str,
                 f"http://127.0.0.1:{port}/v1/audio/transcriptions",
                 data={"model": model}, files={"file": ("fixture.wav", handle, "audio/wav")},
             )
+        response.raise_for_status()
         timings.append(time.monotonic() - start)
         correct += int(transcript_is_correct(response.json().get("text", "")))
     return {"role": "stt", "name": model, "summary": summarize(timings),
             "accurate": correct, "repeats": repeats}
+
+
+async def complete_wav(client, port: int, payload: dict) -> None:
+    response = await client.post(f"http://127.0.0.1:{port}/v1/audio/speech", json=payload)
+    response.raise_for_status()
+    with wave.open(io.BytesIO(response.content), "rb") as wav:
+        expected = wav.getnframes() * wav.getnchannels() * wav.getsampwidth()
+        if not expected or len(wav.readframes(wav.getnframes())) != expected:
+            raise ValueError("TTS response contained empty or incomplete WAV audio")
 
 
 async def benchmark_tts(client, port: int, model: str, extra: dict, *, text: str = "yes",
@@ -116,18 +131,27 @@ async def benchmark_tts(client, port: int, model: str, extra: dict, *, text: str
     payload = {"model": model, "input": text, "response_format": "wav", **extra}
     for _ in range(repeats):
         start = time.monotonic()
-        first = None
-        async with client.stream("POST", f"http://127.0.0.1:{port}/v1/audio/speech",
-                                 json=payload) as response:
-            async for chunk in response.aiter_bytes():
-                if chunk:
-                    first = time.monotonic() - start
-                    break
-        if first is not None:
-            timings.append(first)
-            audio += 1
+        await complete_wav(client, port, payload)
+        timings.append(time.monotonic() - start)
+        audio += 1
     return {"role": "tts", "name": model, "summary": summarize(timings),
             "audio": audio, "repeats": repeats}
+
+
+async def first_content(response) -> str:
+    response.raise_for_status()
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        choices = json.loads(payload).get("choices") or []
+        if choices:
+            token = choices[0].get("delta", {}).get("content")
+            if isinstance(token, str) and token.strip():
+                return token.strip()
+    raise ValueError("LLM response contained no text")
 
 
 async def benchmark_llm(client, url: str, model: str, *, repeats: int = 4) -> dict:
@@ -140,12 +164,8 @@ async def benchmark_llm(client, url: str, model: str, *, repeats: int = 4) -> di
             "stream": True,
             "max_tokens": 16,
         }) as response:
-            async for line in response.aiter_lines():
-                if line.startswith("data:") and '"content":"' in line:
-                    token = line.split('"content":"', 1)[1].split('"', 1)[0].strip()
-                    if token:
-                        timings.append(time.monotonic() - start)
-                        break
+            await first_content(response)
+            timings.append(time.monotonic() - start)
     return {"role": "llm", "name": model, "summary": summarize(timings),
             "repeats": repeats}
 
@@ -163,28 +183,21 @@ async def benchmark_end_to_end(client, *, wav_path: str, stt_port: int, stt_mode
                 data={"model": stt_model}, files={"file": ("fixture.wav", handle, "audio/wav")},
             )
         stt_samples.append(time.monotonic() - start)
-        text = transcript.json().get("text", "")
+        transcript.raise_for_status()
+        if not transcript_is_correct(transcript.json().get("text", "")):
+            raise ValueError("STT did not recognize the synthetic fixture")
         llm_start = time.monotonic()
-        token = ""
         async with client.stream("POST", llm_url, json={
             "model": llm_model,
             "messages": [{"role": "user", "content": PROMPT}],
             "stream": True,
             "max_tokens": 16,
         }) as response:
-            async for line in response.aiter_lines():
-                if line.startswith("data:") and '"content":"' in line:
-                    token = line.split('"content":"', 1)[1].split('"', 1)[0].strip()
-                    if token:
-                        break
-        llm_samples.append(time.monotonic() - llm_start)
+            token = await first_content(response)
+            llm_samples.append(time.monotonic() - llm_start)
         tts_start = time.monotonic()
-        async with client.stream("POST", f"http://127.0.0.1:{tts_port}/v1/audio/speech",
-                                 json={"model": tts_model, "input": token or "yes",
-                                       "response_format": "wav", **tts_extra}) as response:
-            async for chunk in response.aiter_bytes():
-                if chunk:
-                    break
+        await complete_wav(client, tts_port, {"model": tts_model, "input": token,
+                                             "response_format": "wav", **tts_extra})
         tts_samples.append(time.monotonic() - tts_start)
     stt, llm, tts = (summarize(samples)["median"] for samples in
                      (stt_samples, llm_samples, tts_samples))
@@ -193,26 +206,26 @@ async def benchmark_end_to_end(client, *, wav_path: str, stt_port: int, stt_mode
     }
 
 
-async def main():
-    async with httpx.AsyncClient(timeout=40.0) as client:
+async def main(wav_path: str):
+    async with httpx.AsyncClient(timeout=40.0, trust_env=False) as client:
         candidates = []
         for model, port, extra in STT_CANDIDATES:
-            candidates.append(await benchmark_stt(client, port, model, PHRASE_WAV))
+            candidates.append(await benchmark_stt(client, port, model, wav_path))
         for model, port, extra in TTS_CANDIDATES:
             candidates.append(await benchmark_tts(client, port, model, extra))
         for model, url in LLM_CANDIDATES:
             candidates.append(await benchmark_llm(client, url, model))
         e2e, stages = await benchmark_end_to_end(
-            client, wav_path=PHRASE_WAV, stt_port=18083, stt_model="nemotron-asr",
+            client, wav_path=wav_path, stt_port=18083, stt_model="nemotron-asr",
             llm_url=LLM_CANDIDATES[0][1], llm_model=LLM_CANDIDATES[0][0],
             tts_port=18081, tts_model="qwen3-vd",
             tts_extra={"voice": "", "instructions": "A gentle narrator"},
         )
-    print(build_report(candidates, e2e, evidence_date="2026-11-28"))
+    print(build_report(candidates, e2e, evidence_date=date.today().isoformat()))
     print("stages:", stages)
 
 
-PHRASE_WAV = "/tmp/opencode/tts-qwen3-vd.wav"
-
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture_wav", help=f'Synthetic WAV saying "{PHRASE}"')
+    asyncio.run(main(parser.parse_args().fixture_wav))

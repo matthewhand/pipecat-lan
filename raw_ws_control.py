@@ -51,8 +51,8 @@ def control_reply(
     """Return the server's reply to one client JSON control message."""
     kind = message.get("type")
     if kind == "ping":
-        if admission is not None and lease is not None:
-            admission.touch(*lease)
+        if admission is not None and lease is not None and not admission.touch(*lease):
+            return {"type": "error", "code": "lease_lost", "for": "ping", "id": message.get("id")}
         return {"type": "pong", "id": message.get("id"), "server_time": time.time()}
     if kind == "hello":
         reply = {

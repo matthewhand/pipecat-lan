@@ -72,6 +72,13 @@ def test_missing_local_gateway_client_value_rejected():
             Settings.from_env()
 
 
+@pytest.mark.parametrize("name", ["STT_MODEL", "TTS_MODEL"])
+def test_blank_speech_model_is_rejected(name):
+    with patch.dict(os.environ, {"LITELLM_API_KEY": "fixture", "TTS_INSTRUCTIONS": "Fixture", name: " "}, clear=True):
+        with pytest.raises(ValueError, match=name):
+            Settings.from_env()
+
+
 def test_tiny_routing_configuration():
     with patch.dict(os.environ, {
         "LITELLM_MODEL": "tiny",

@@ -80,6 +80,18 @@ def test_oversized_binary_message_is_dropped():
     assert run(_deserialize(b"\x00" * (MAX_AUDIO_MESSAGE_BYTES + 2))) is None
 
 
+@pytest.mark.parametrize("extra", [1, 2])
+def test_stream_alignment_after_oversized_audio(extra):
+    async def scenario():
+        serializer = RawPCMSerializer()
+        assert await serializer.deserialize(b"\x01") is None
+        assert await serializer.deserialize(b"\x02" * (MAX_AUDIO_MESSAGE_BYTES + extra)) is None
+        prefix = b"\x03" if extra == 2 else b""
+        frame = await serializer.deserialize(prefix + b"\x04\x05")
+        assert frame.audio == b"\x04\x05"
+    run(scenario())
+
+
 def test_client_input_rate_is_resampled_to_pipeline_rate():
     frame = run(_deserialize(tone(8000, seconds=0.5), client_input_sample_rate=8000))
     assert frame.sample_rate == 16000
