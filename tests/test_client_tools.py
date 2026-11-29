@@ -145,14 +145,16 @@ class FakeParams:
 @run_async
 async def test_bridge_forwards_call_and_returns_client_result():
     sent = []
+    dispatched = asyncio.Event()
 
     async def send(message):
         sent.append(message)
+        dispatched.set()
 
     bridge = ct.ClientToolBridge(send, timeout_s=2.0)
     params = FakeParams(args={"verbose": True})
     task = asyncio.create_task(bridge.handle(params))
-    await asyncio.sleep(0)
+    await asyncio.wait_for(dispatched.wait(), 2)
     assert sent == [{"label": "rtvi-ai", "type": "llm-function-call",
                      "data": {"function_name": "get_mode", "tool_call_id": "call-1",
                               "args": {"verbose": True}}}]
@@ -345,6 +347,19 @@ def test_tool_round_trip_context_fits_deployed_4k_budget():
                   allow_tools=s.allow_tools)
 
 
+def test_voice_session_checks_budget_at_setup():
+    from bot import setup_voice_session
+    from voice_policy import VoiceTurnRejected
+
+    settings = SimpleNamespace(llm_context_tokens=4096, llm_reply_tokens=512)
+    fitting = setup_voice_session(settings, {"tools": [tool("fixture")]}, has_vision=False)
+    assert fitting.client_tool_names == ["fixture"]
+    assert not setup_voice_session(settings, None, has_vision=False).allow_tools
+    with pytest.raises(VoiceTurnRejected, match="voice context budget"):
+        setup_voice_session(settings, {"tools": [tool(f"t{i}", desc="x" * 600) for i in range(8)]},
+                            has_vision=False)
+
+
 def test_oversized_catalogue_does_not_reach_provider():
     from pipecat.processors.aggregators.llm_context import LLMContext
     from voice_policy import GuardedVoiceLLMService
@@ -420,6 +435,30 @@ async def test_cancel_all_clears_pending_on_disconnect():
     assert bridge.pending == 0
     assert results == [{"ok": False, "error": "client disconnected"}]
     assert any(m.get("type") == "llm-function-call-cancel" for m in sent)
+
+
+@run_async
+async def test_shutdown_cancels_blocked_dispatch():
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    async def send(message):
+        if message["type"] == "llm-function-call":
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+    bridge = ct.ClientToolBridge(send, timeout_s=30)
+    callback = AsyncMock()
+    call = asyncio.create_task(bridge.handle(SimpleNamespace(
+        tool_call_id="blocked", function_name="fixture", arguments={}, result_callback=callback)))
+    await asyncio.wait_for(started.wait(), 2)
+    await bridge.cancel_all()
+    await asyncio.wait_for(call, 2)
+    assert stopped.is_set()
+    assert bridge.pending == 0
+    callback.assert_awaited_once_with({"ok": False, "error": "client disconnected"})
 
 
 @run_async

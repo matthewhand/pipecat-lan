@@ -34,6 +34,10 @@ class ClientAdmission:
         self._generation = 0
 
     @property
+    def ping_interval_s(self) -> float:
+        return min(10.0, self._ttl_s / 3)
+
+    @property
     def active_client(self) -> str | None:
         return self._active
 

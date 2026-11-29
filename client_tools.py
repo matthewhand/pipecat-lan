@@ -194,6 +194,7 @@ class ClientToolBridge:
         self._send = send
         self._timeout_s = timeout_s
         self._pending: dict[str, asyncio.Future] = {}
+        self._dispatches: dict[str, asyncio.Task] = {}
         self._closed_reason: str | None = None
 
     @property
@@ -219,6 +220,8 @@ class ClientToolBridge:
         """Settle all pending calls before attempting best-effort notifications."""
         self._closed_reason = reason
         pending, self._pending = self._pending, {}
+        for dispatch in self._dispatches.values():
+            dispatch.cancel()
         cancelled = []
         for call_id, fut in pending.items():
             if not fut.done():
@@ -236,11 +239,21 @@ class ClientToolBridge:
         try:
             try:
                 async with asyncio.timeout(self._timeout_s):
-                    await self._send({"label": RTVI_LABEL, "type": "llm-function-call", "data": {
-                        "function_name": params.function_name,
-                        "tool_call_id": call_id,
-                        "args": dict(params.arguments or {}),
-                    }})
+                    dispatch = asyncio.ensure_future(self._send({
+                        "label": RTVI_LABEL, "type": "llm-function-call", "data": {
+                            "function_name": params.function_name,
+                            "tool_call_id": call_id,
+                            "args": dict(params.arguments or {}),
+                        },
+                    }))
+                    self._dispatches[call_id] = dispatch
+                    try:
+                        await dispatch
+                    except asyncio.CancelledError:
+                        if self._closed_reason is None or asyncio.current_task().cancelling():
+                            raise
+                    finally:
+                        self._dispatches.pop(call_id)
                     result = await fut
             except TimeoutError:
                 logger.warning("client_tool timeout name={} seconds={}",

@@ -16,7 +16,7 @@ from client_tools import (
     client_tool_timeout_s, create_bridge_and_processor, session_llm_setup,
 )
 from vision_tool import VisionTool, make_litellm_vision_call
-from voice_policy import GuardedVoiceLLMService
+from voice_policy import GuardedVoiceLLMService, VoiceTurnRejected, bound_context
 from voice_telemetry import VoiceTimingLogger
 
 from pipecat.frames.frames import OutputTransportMessageUrgentFrame
@@ -28,9 +28,19 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair, LLMUserAggregatorParams,
 )
-from pipecat.runner.types import RunnerArguments
+from pipecat.runner.types import RunnerArguments, SmallWebRTCRunnerArguments, WebSocketRunnerArguments
 from pipecat.services.openai.stt import OpenAISTTService
 from pipecat.workers.runner import WorkerRunner
+
+def setup_voice_session(cfg: Settings, body, *, has_vision: bool):
+    session = session_llm_setup(body, has_vision=has_vision)
+    context = LLMContext(messages=[{"role": "user", "content": "a"}])
+    if session.tools:
+        context.set_tools(session.tools)
+    bound_context(context, window=cfg.llm_context_tokens, reply=cfg.llm_reply_tokens,
+                  system_instruction=session.system_instruction, allow_tools=session.allow_tools)
+    return session
+
 
 async def bot(runner_args: RunnerArguments):
     # The runner may add diagnostic sinks after module import; reapply the
@@ -40,18 +50,24 @@ async def bot(runner_args: RunnerArguments):
     cfg = Settings.from_env()
     logger.info("voice_session vad=silero stt_alias={} llm_group={} tts_model={}",
                 cfg.stt_model, cfg.llm_model, cfg.tts_model)
-    # -t webrtc: SmallWebRTC (browser/Playground). -t websocket: raw PCM on /ws-client
-    # for thin clients such as a Pi Zero; `control` answers ping/hello and sends events.
     transport, control, enable_rtvi = create_transport(runner_args)
+    has_vision = bool(control and getattr(control, "image_store", None) is not None)
+    # Issue #19: a WebRTC client may bring its own persona and tools in the
+    # session body; without them this is the legacy generic, tool-less prompt.
+    try:
+        session = setup_voice_session(cfg, getattr(runner_args, "body", None), has_vision=has_vision)
+    except VoiceTurnRejected as exc:
+        logger.warning("voice_session configuration rejected: {}", exc)
+        if isinstance(runner_args, SmallWebRTCRunnerArguments):
+            await runner_args.webrtc_connection.disconnect()
+        elif isinstance(runner_args, WebSocketRunnerArguments):
+            await runner_args.websocket.close(code=1008, reason="Voice session exceeds context budget")
+        return
+    system_instruction = session.system_instruction
     stt = OpenAISTTService(
         api_key="local-stt-only", base_url=cfg.stt_url,
         settings=OpenAISTTService.Settings(model=cfg.stt_model),
     )
-    has_vision = bool(control and getattr(control, "image_store", None) is not None)
-    # Issue #19: a WebRTC client may bring its own persona and tools in the
-    # session body; without them this is the legacy generic, tool-less prompt.
-    session = session_llm_setup(getattr(runner_args, "body", None), has_vision=has_vision)
-    system_instruction = session.system_instruction
     llm = GuardedVoiceLLMService(
         api_key=cfg.llm_key, base_url=cfg.llm_url,
         context_tokens=cfg.llm_context_tokens,

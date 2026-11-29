@@ -73,6 +73,7 @@ def control_reply(
                 }
             reply["session"] = session
             reply["generation"] = admission.generation
+            reply["ping_interval_s"] = admission.ping_interval_s
         return reply
     if kind == "bye":
         if admission is not None and lease is not None:

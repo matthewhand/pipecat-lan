@@ -5,6 +5,7 @@ from urllib.error import URLError
 
 import pytest
 
+import doctor
 import healthcheck
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,8 +35,18 @@ def test_healthcheck_covers_pipecat_stt_and_tts():
     assert "18081/v1/models" in script
 
 
+def test_healthcheck_rejects_blank_key_without_probing(monkeypatch):
+    monkeypatch.setenv("LITELLM_API_KEY", "")
+    build = MagicMock()
+    monkeypatch.setattr(healthcheck.urllib.request, "build_opener", build)
+    assert healthcheck.main() == 1
+    build.assert_not_called()
+
+
 @pytest.mark.parametrize("failure", [None, 302, URLError("unreachable")])
 def test_healthcheck_uses_direct_bounded_probes(monkeypatch, failure):
+    monkeypatch.setenv("LITELLM_API_KEY", "fixture")
+    monkeypatch.setenv("TTS_INSTRUCTIONS", "Fixture voice")
     opener = MagicMock()
     response = opener.open.return_value.__enter__.return_value
     response.status = 200 if failure is None else failure
@@ -50,6 +61,29 @@ def test_healthcheck_uses_direct_bounded_probes(monkeypatch, failure):
     expected_urls = healthcheck.URLS if failure is None else healthcheck.URLS[:1]
     assert [call.args[0] for call in opener.open.call_args_list] == list(expected_urls)
     assert all(call.kwargs == {"timeout": 1} for call in opener.open.call_args_list)
+
+
+def test_tiny_canary_pins_whisper_model_to_match_endpoint():
+    compose = (ROOT / "compose.tiny-canary.yaml").read_text()
+    assert "STT_BASE_URL: http://127.0.0.1:9002/v1\n      STT_MODEL: whisper-1" in compose
+
+
+@pytest.mark.parametrize(("model", "suffix", "status"), [
+    ("nemotron-asr", "/v1/models", 200),
+    ("whisper-1", "/health", 200),
+    ("nemotron-asr", "/v1/models", 503),
+])
+def test_doctor_probes_stt_profile_and_reports_failure(monkeypatch, model, suffix, status):
+    for _, key, _ in doctor.SERVICES:
+        monkeypatch.delenv(key, raising=False)
+    base = "http://127.0.0.1:18083" if model == "nemotron-asr" else "http://127.0.0.1:9002"
+    monkeypatch.setenv("STT_BASE_URL", base + "/v1")
+    monkeypatch.setenv("STT_MODEL", model)
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value.status = status
+    monkeypatch.setattr(doctor.urllib.request, "build_opener", MagicMock(return_value=opener))
+    assert doctor.main() == int(status != 200)
+    assert opener.open.call_args_list[1].args == (base + suffix,)
 
 
 def test_dockerfile_copies_every_runtime_module():

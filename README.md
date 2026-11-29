@@ -2,6 +2,12 @@
 
 Status: running LAN prototype; unauthenticated and intended only for the trusted LAN. The live Ubuntu-Max service uses the LiteLLM `local` group on port 8000 with a 4,096-token context. Pipecat 1.14.0 uses the SmallWebRTC prebuilt browser UI and Docker Compose, with an Ubuntu-Max override.
 
+## Browser preview
+
+![Pipecat Playground starts disconnected, initializes browser audio, reaches Ready over SmallWebRTC, then disconnects](docs/media/playground-session.gif)
+
+Captured from the running `/client/` app in Firefox on loopback with a fake microphone. This shows WebRTC connection and teardown, not a spoken turn or a physical microphone test.
+
 ## Data path
 
 Browser <-> SmallWebRTC Pipecat (`-t webrtc`, :8186)
@@ -14,8 +20,8 @@ Thin client (Pi) <-> raw-PCM WebSocket Pipecat (`-t websocket`, e.g. :8187; see 
 
 ## Host-only development setup
 
-python3 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
-.venv/bin/pip install --no-cache-dir -r requirements.txt
+python3.12 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
+.venv/bin/python -m pip install -r requirements.lock.txt
 cp .env.example .env
 chmod 600 .env
 # LITELLM_MODEL=tiny by default; choose any approved generic LiteLLM group via .env.
@@ -37,8 +43,8 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 - The context limit includes system
   instructions, serialized tool definitions, whole text turns, reply reservation,
   and safety headroom. The bound uses UTF-8 byte counts, **not** a model-specific
-  tokenizer. Large tool catalogues can be accepted during setup but rejected at
-  inference; advertise only the tools needed for the session.
+  tokenizer. Session setup rejects instructions and tools that leave no room
+  for a user message; advertise only the tools needed for the session.
 - `LLM_MAX_REPLY_TOKENS=512` sets Pipecat's `max_completion_tokens`, with
   `stream=True` where supported. A single per-process LLM generation is allowed.
 - The OpenAI SDK makes **zero** automatic retries; visible 429s open a per-process
@@ -236,7 +242,7 @@ Client → server:
 | `hello` | `client` (session identity), optional `sample_rate` | `ready` with `session`, or `busy` error naming the active client |
 | `ping` | optional `id` (any JSON value) | `pong` with the same `id` and `server_time`, or `lease_lost` if the admitted lease expired or was replaced |
 | `bye` | none required | `bye`, releasing only this connection's admitted slot |
-| `image` | `jpeg_b64` (base64 JPEG), optional `prompt` | **Reserved** for the vision step. Today it replies `{"type":"error","code":"not_implemented","for":"image",...}` |
+| `image` | `data` (base64 JPEG), optional `mime` (`image/jpeg` by default) | `image_ack` with `bytes` and `seq`, or `invalid_image`. Stores the latest frame for the `look` tool; uploading does not itself request inference. |
 | anything else | | `{"type":"error","code":"unknown_type","for":"<type>",...}` |
 
 `ready` describes the audio formats the server expects and sends:
@@ -262,8 +268,9 @@ Server → client events, sent unprompted:
   no pong arrives within 20 s. A half-open connection, such as one left behind by
   a WiFi drop, is therefore cancelled server-side within about 40 s. A clean close
   or a TCP reset cancels it immediately.
-- Send JSON `ping` messages about every 10 s. They renew the calling connection's
-  raw-WS admission lease (`PIPECAT_ADMISSION_TTL_S`, default 300 s); WebSocket
+- Send JSON `ping` messages at the `ping_interval_s` advertised in `ready`
+  (10 s if absent). They renew the calling connection's raw-WS admission lease
+  (`PIPECAT_ADMISSION_TTL_S`, default 300 s); WebSocket
   protocol pings alone do not renew it. Reconnect with backoff and send `hello`
   again after a disconnect. The reference stdin client does this with `--reconnect`,
   also retrying after `busy` or `lease_lost`. The one-shot WAV client fails rather

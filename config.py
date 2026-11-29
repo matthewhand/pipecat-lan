@@ -19,7 +19,7 @@ def model_slug(value: str) -> str:
 
 def local_url(value: str, name: str) -> str:
     parsed = urlsplit(value)
-    if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if parsed.scheme != "http" or not parsed.hostname or "@" in parsed.netloc or "?" in value or "#" in value:
         raise ValueError(f"{name} must be a plain HTTP LAN URL without credentials, query or fragment")
     try:
         addr = ipaddress.ip_address(parsed.hostname)
@@ -35,7 +35,7 @@ def local_url(value: str, name: str) -> str:
     )
     if not any(addr in net for net in allowed):
         raise ValueError(f"{name} must target RFC1918/RFC4193/loopback only")
-    if parsed.path not in ("", "/", "/v1"):
+    if parsed.path not in ("", "/", "/v1", "/v1/"):
         raise ValueError(f"{name} must target API root (optional /v1)")
     if not parsed.port:
         raise ValueError(f"{name} must specify a port")
@@ -73,6 +73,7 @@ class Settings:
         llm = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
         stt = local_url(os.getenv("STT_BASE_URL", "http://127.0.0.1:18083/v1"), "STT_BASE_URL")
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
+        llm, stt, hub = (url.removesuffix("/v1") + "/v1" for url in (llm, stt, hub))
         model = model_slug(os.getenv("LITELLM_MODEL", "flash-lite"))
         key = os.getenv("LITELLM_API_KEY", "").strip()
         if not key:
