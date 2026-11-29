@@ -182,12 +182,14 @@ async def _receiver(ws, sink: AudioSink, state: dict, capture=None, ready=None):
             continue
         if not isinstance(event, dict):
             continue
-        state["last_rx_at"] = now
         log_event(event)
         kind = event.get("type")
         if kind == "error" and event.get("code") in {"busy", "lease_lost"}:
             raise AdmissionError(event["code"])
         if kind == "ready":
+            interval = event.get("ping_interval_s")
+            if type(interval) in (int, float) and 0 < interval <= PING_SECONDS:
+                state["ping_interval_s"] = interval
             if ready is not None:
                 ready.set()
             if capture is not None and capture.epoch is None:
@@ -219,10 +221,10 @@ async def _wait_ready(ready, receiver):
         await asyncio.gather(waiter, return_exceptions=True)
 
 
-async def _app_pinger(ws):
+async def _app_pinger(ws, interval=PING_SECONDS):
     n = 0
     while True:
-        await asyncio.sleep(PING_SECONDS)
+        await asyncio.sleep(interval)
         n += 1
         await ws.send(json.dumps({"type": "ping", "id": n}))
 
@@ -248,7 +250,7 @@ async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, o
             pinger = None
             try:
                 await _wait_ready(ready, receiver)
-                pinger = asyncio.create_task(_app_pinger(ws))
+                pinger = asyncio.create_task(_app_pinger(ws, state.get("ping_interval_s", PING_SECONDS)))
                 sent = 0
                 for chunk in chunks(pcm, rate, chunk_ms):
                     if receiver.done():
@@ -370,7 +372,7 @@ async def run_stdin(url: str, *, out=None, rate=16000, out_rate=None, chunk_ms=2
                     try:
                         await _wait_ready(ready, receiver)
                         backoff = 1.0
-                        pinger = asyncio.create_task(_app_pinger(ws))
+                        pinger = asyncio.create_task(_app_pinger(ws, state.get("ping_interval_s", PING_SECONDS)))
                         sender = asyncio.create_task(_send_stdin(ws, capture.queue))
                         tasks += (pinger, sender)
                         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

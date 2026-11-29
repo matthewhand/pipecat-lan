@@ -6,6 +6,8 @@ GET-only; no credentials, inference, LAN binding or provider calls.
 import os
 import urllib.request
 
+from config import Settings
+
 HOST = os.getenv("PIPECAT_HOST", "10.0.0.30")
 PORT = os.getenv("PIPECAT_PORT", "8186")
 URLS = (
@@ -21,6 +23,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def main() -> int:
+    try:
+        Settings.from_env()
+    except ValueError:
+        return 1
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     for url in URLS:
         try:

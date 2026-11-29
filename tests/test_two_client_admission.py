@@ -71,6 +71,19 @@ def test_concurrent_admission_is_safe_on_one_event_loop():
     asyncio.run(scenario())
 
 
+def test_ready_advertises_heartbeat_that_renews_short_leases():
+    now = [0.0]
+    gate = ClientAdmission(ttl_s=3, clock=lambda: now[0])
+    client = SyntheticClient("kiosk", gate)
+    interval = client.hello()["ping_interval_s"]
+    assert interval == 1.0
+    for _ in range(6):
+        now[0] += interval
+        reply = control_reply({"type": "ping"}, **RATES, admission=gate, lease=client.lease)
+        assert reply["type"] == "pong"
+    assert not gate.admit("another")[0]
+
+
 def test_first_client_gets_turn_lock():
     admission = ClientAdmission()
     kiosk = SyntheticClient("kiosk", admission)

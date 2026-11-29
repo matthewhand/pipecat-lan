@@ -30,6 +30,14 @@ def test_identity_reports_match_drift_partial_and_unknown():
     assert identity_state(EXPECTED_IDENTITY, None)["state"] == "unknown"
 
 
+@pytest.mark.parametrize(("flag", "state"), [(1, "partial"), ("true", "partial"),
+                                             (False, "drift"), (True, "match")])
+def test_loaded_source_check_requires_boolean_evidence(flag, state):
+    result = identity_state(EXPECTED_IDENTITY, {**EXPECTED_IDENTITY, "loaded_source_matches": flag})
+    assert result["state"] == state
+    assert result["differences"] == ([] if state == "match" else ["loaded_source_matches"])
+
+
 def test_alias_state_reports_effective_local_routes():
     assert alias_state(EXPECTED_ALIASES, dict(EXPECTED_ALIASES))["state"] == "match"
 

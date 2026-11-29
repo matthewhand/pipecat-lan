@@ -14,7 +14,8 @@ from hub_tts import MAX_WAV_BYTES, wav_to_pcm
 @pytest.mark.parametrize("u", [
     "https://api.openai.com/v1", "http://evil.example/v1",
     "http://8.8.8.8:443/v1", "http://127.0.0.1:8000/v1?token=x",
-    "http://user:pass@127.0.0.1:8000/v1",
+    "http://user:pass@127.0.0.1:8000/v1", "http://@127.0.0.1:8000/v1",
+    "http://127.0.0.1:8000/v1?", "http://127.0.0.1:8000/v1#",
     "http://0.0.0.0:8000/v1", "http://192.0.0.1:8000/v1",
     "file:///etc/passwd", "http://169.254.1.1:80/v1",
 ])
@@ -25,6 +26,15 @@ def test_no_cloud_urls(u):
 def test_local_only_urls():
     assert local_url("http://127.0.0.1:8000/v1", "test")
     assert local_url("http://10.0.0.30:8000/v1", "test")
+
+@pytest.mark.parametrize("suffix", ["", "/", "/v1", "/v1/"])
+def test_settings_normalize_api_root(suffix):
+    with patch.dict(os.environ, {
+        "LITELLM_API_KEY": "fixture", "TTS_INSTRUCTIONS": "Fixture voice",
+        "TTS_HUB_BASE_URL": "http://127.0.0.1:18081" + suffix,
+    }, clear=True):
+        assert Settings.from_env().hub_url == "http://127.0.0.1:18081/v1"
+
 
 def test_default_litellm_slug_is_flash_lite():
     with patch.dict(os.environ, {

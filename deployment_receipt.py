@@ -43,6 +43,9 @@ def identity_state(expected: dict, observed: dict | None) -> dict:
     if not observed:
         return {"state": "unknown", "differences": list(IDENTITY_FIELDS)}
     missing = [field for field in IDENTITY_FIELDS if not _present(observed.get(field))]
+    flag = "loaded_source_matches"
+    if flag not in missing and (type(observed[flag]) is not bool or type(expected.get(flag)) is not bool):
+        missing.append(flag)
     mismatch = [field for field in IDENTITY_FIELDS
                 if field not in missing and observed[field] != expected.get(field)]
     return {"state": _classify(missing, mismatch, IDENTITY_FIELDS),

@@ -52,6 +52,7 @@ def test_round_trip_against_fake_server(tmp_path):
     """The client says hello, streams PCM, records events, and writes returned audio as WAV."""
     received = bytearray()
     hello = {}
+    pings = []
 
     async def handler(ws):
         async for message in ws:
@@ -60,10 +61,13 @@ def test_round_trip_against_fake_server(tmp_path):
                 if msg["type"] == "hello":
                     hello.update(msg)
                     await ws.send(json.dumps({
-                        "type": "ready", "protocol": 1,
+                        "type": "ready", "protocol": 1, "ping_interval_s": 0.05,
                         "input": {"encoding": "s16le", "sample_rate": 16000, "channels": 1},
                         "output": {"encoding": "s16le", "sample_rate": 16000, "channels": 1},
                     }))
+                elif msg["type"] == "ping":
+                    pings.append(msg["id"])
+                    await ws.send(json.dumps({"type": "pong", "id": msg["id"]}))
                 continue
             received.extend(message)
             if len(received) >= 3200 and not getattr(handler, "replied", False):
@@ -78,15 +82,16 @@ def test_round_trip_against_fake_server(tmp_path):
         out_wav = tmp_path / "out.wav"
         async with websockets.serve(handler, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
-            summary = await raw_ws_client.run_once(
+            summary = await asyncio.wait_for(raw_ws_client.run_once(
                 f"ws://127.0.0.1:{port}/ws-client",
                 wav=in_wav, out=str(out_wav), out_wav=True, rate=16000,
                 chunk_ms=20, realtime=False, tail_seconds=0.2, idle_exit=0.5, max_seconds=10,
-            )
+            ), 3)
         return summary, out_wav
 
     summary, out_wav = asyncio.run(scenario())
     assert hello["type"] == "hello"
+    assert pings
     assert len(received) >= 3200
     assert summary["received_audio_bytes"] == 3200
     assert summary["transcripts"] == ["hello"]
