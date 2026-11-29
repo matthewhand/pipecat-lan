@@ -138,6 +138,15 @@ def test_wav_busy_exits_without_sending_audio(tmp_path, monkeypatch):
     asyncio.run(asyncio.wait_for(scenario(), 2))
 
 
+def test_wav_cli_logs_os_error_without_traceback(monkeypatch, capsys):
+    async def fail(*args, **kwargs):
+        raise OSError("fixture error")
+
+    monkeypatch.setattr(raw_ws_client, "run_once", fail)
+    assert raw_ws_client.main(["ws://fixture", "--wav", "fixture.wav"]) == 1
+    assert json.loads(capsys.readouterr().err) == {"type": "client_disconnected", "error": "OSError"}
+
+
 def test_stdin_reconnects_after_busy_and_lost_lease(monkeypatch):
     async def scenario():
         busy, expired, final = FakeSocket(), FakeSocket(), FakeSocket()

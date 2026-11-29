@@ -431,7 +431,7 @@ def main(argv=None):
             args.url, wav=args.wav, out=args.out, out_wav=args.out_wav, rate=args.rate,
             out_rate=args.out_rate, chunk_ms=args.chunk_ms, realtime=not args.no_realtime,
             tail_seconds=args.tail_seconds, idle_exit=args.idle_exit, max_seconds=args.max_seconds))
-    except (AdmissionError, asyncio.TimeoutError, WebSocketException) as exc:
+    except (AdmissionError, OSError, asyncio.TimeoutError, WebSocketException) as exc:
         log_event({"type": "client_disconnected", "error": exc.__class__.__name__})
         return 1
     log_event({"type": "client_summary", **summary})
