@@ -1,6 +1,6 @@
 # Pipecat LAN voice prototype (isolated staging)
 
-Status: running LAN prototype; unauthenticated and intended only for the trusted LAN. The live Ubuntu-Max service uses the LiteLLM `local` group on port 8000 with a 4,096-token context. Pipecat 1.14.0 uses the SmallWebRTC prebuilt browser UI and Docker Compose, with an Ubuntu-Max override.
+Pipecat 1.14.0 serves the SmallWebRTC browser UI. The Ubuntu-Max Compose profile is intended for a trusted LAN only; it does not provide authentication. Source defaults do not establish what is currently deployed.
 
 ## Browser preview
 
@@ -12,9 +12,8 @@ Captured from the running `/client/` app in Firefox on loopback with a fake micr
 
 Browser <-> SmallWebRTC Pipecat (`-t webrtc`, :8186)
 Thin client (Pi) <-> raw-PCM WebSocket Pipecat (`-t websocket`, e.g. :8187; see below)
- -> local Faster-Whisper :9002 (/v1/audio/transcriptions)
- -> local LiteLLM :8000 (/v1/chat/completions, `local` on Ubuntu-Max;
-    Gyro-S is preferred and Qwen3.8-27B is the fallback)
+ -> local audio.cpp-hub Nemotron ASR :18083 (/v1/audio/transcriptions)
+ -> local LiteLLM :8000 (/v1/chat/completions, `flash-lite` by default)
  -> local audio.cpp-hub Qwen3 :18081 (/v1/audio/speech; WAV adapter)
  -> Browser.
 
@@ -24,8 +23,8 @@ python3.12 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
 .venv/bin/python -m pip install -r requirements.lock.txt
 cp .env.example .env
 chmod 600 .env
-# LITELLM_MODEL=tiny by default; choose any approved generic LiteLLM group via .env.
-# Paid inference through tiny is owner-approved; the dynamic model group can route to cloud providers.
+# LITELLM_MODEL=flash-lite by default; use only an approved routing group.
+# A locally addressed gateway may still route speech to cloud providers.
 .venv/bin/python p0_preflight.py  # GET-only route inventory; warns on unverified billing
 .venv/bin/python doctor.py  # GET only, no inference
 .venv/bin/pytest -q
@@ -50,7 +49,7 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
 - The OpenAI SDK makes **zero** automatic retries; visible 429s open a per-process
   cooldown (default 60s). LiteLLM's independent router retries/fallbacks still
   need separate operational approval and cost assurances.
-- See [P0.5 audit](P0.5-AUDIT-2026-10-25.md). The owner subsequently approved paid inference through tiny; the group can route recognized speech to cloud providers.
+- See [P0.5 audit](docs/archive/P0.5-AUDIT-2026-10-25.md). The owner subsequently approved paid inference through tiny; the group can route recognized speech to cloud providers.
 - Offline regression: `.venv/bin/python -m pytest -q tests`; read-only metadata:
   `.venv/bin/python p0_preflight.py`. Neither requests inference.
 
@@ -87,7 +86,7 @@ previous `tiny` settings, run
 
 The buffered TTS lifecycle is fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. All 72 offline tests pass, and runtime source hashes match the deployed container.
 
-See [current status](TODO-CURRENT-STATUS.md), [final validation and model/timing evidence](VALIDATION-2026-10-26.md), and [operations](OPS-2026-10-25.md).
+See the [historical status snapshot](docs/archive/TODO-CURRENT-STATUS.md), [validation and model/timing evidence](docs/archive/VALIDATION-2026-10-26.md), and [operations baseline](docs/archive/OPS-2026-10-25.md). For source layout and verification, see [the contributor guide](AGENTS.md).
 
 The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve is still disabled pending owner sign-in. Physical browser/phone microphone acceptance remains untested.
 
@@ -110,7 +109,7 @@ Qwen3 VoiceDesign model, hub URL and instructions.
 
 ## Known limits
 
-- The separate `tiny` canary may send recognized speech to a cloud backend. The Ubuntu-Max LAN profile uses the local model group.
+- LiteLLM routing groups may send recognized speech to a cloud backend, even though Pipecat connects to a local gateway.
 - Qwen3 VoiceDesign input/output format was confirmed by live WAV synthesis.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
 - Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
@@ -118,7 +117,7 @@ Qwen3 VoiceDesign model, hub URL and instructions.
 - Hub multipart transcription source patch is separate, not applied to running hub.
 - Owner stopped former 7860 (LeapTalk) and 7861 (ROCm Voice Agent) services; neither has been repurposed.
 - Primary audio.cpp-hub :18080 now hosts Nemotron 3.5 ASR Q8, instance name nemotron-asr.
-- Pipecat still targets the standalone Faster-Whisper :9002 for STT until the multipart hub patch or a native adapter is deployed.
+- The `tiny` canary uses standalone Faster-Whisper on port 9002; the Ubuntu-Max source profile uses Nemotron ASR on port 18083.
 - Qwen3 VoiceDesign :18081 remains the TTS endpoint and returned playable WAV in synthetic voice tests.
 
 ## Kiosk integration (ubuntu-gtx + face presence)

@@ -3,7 +3,7 @@
 ## Provisional branding decision — 2026-10-25
 
 - [x] Owner selected **Elenxis Parlumen** as the **provisional** product name (philosophical root: Socratic *elenxis*).
-- [x] Record the [final trade-mark, domain and implementation approval checklist](BRAND-CLEARANCE.md).
+- [x] Record the [final trade-mark, domain and implementation approval checklist](../BRAND-CLEARANCE.md).
 - [ ] **Brand implementation hold:** do not rename or alter files, repositories, Docker/container/service names, the deployed Pipecat UI, domains, ports or other systems without a new explicit owner approval.
 - [ ] Complete formal Australian/international trade-mark and registrar-level domain clearance before public adoption.
 - [ ] Continue normal Pipecat engineering under existing technical names; this choice makes **no** inference, deployment or branding-change authorisation.

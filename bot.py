@@ -33,7 +33,10 @@ from pipecat.services.openai.stt import OpenAISTTService
 from pipecat.workers.runner import WorkerRunner
 
 def setup_voice_session(cfg: Settings, body, *, has_vision: bool):
-    session = session_llm_setup(body, has_vision=has_vision)
+    try:
+        session = session_llm_setup(body, has_vision=has_vision)
+    except UnicodeEncodeError as exc:
+        raise VoiceTurnRejected("Client instructions must be valid UTF-8") from exc
     context = LLMContext(messages=[{"role": "user", "content": "a"}])
     if session.tools:
         context.set_tools(session.tools)
@@ -61,7 +64,7 @@ async def bot(runner_args: RunnerArguments):
         if isinstance(runner_args, SmallWebRTCRunnerArguments):
             await runner_args.webrtc_connection.disconnect()
         elif isinstance(runner_args, WebSocketRunnerArguments):
-            await runner_args.websocket.close(code=1008, reason="Voice session exceeds context budget")
+            await runner_args.websocket.close(code=1008, reason="Invalid voice session configuration")
         return
     system_instruction = session.system_instruction
     stt = OpenAISTTService(
