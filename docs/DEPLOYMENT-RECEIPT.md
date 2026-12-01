@@ -26,7 +26,7 @@ gateway route, fallback policy or speech readiness.
 
 ## Recorded evidence and interpretation
 
-- Image identity and loaded-source check: `reports/build-20261026.json`
+- Image identity and loaded-source check: [build receipt](../reports/build-20261026.json)
   (`sha256:02891913fdfcd4e2bc07c348062b3b54c6e516a07d37cfa059ae5c284db3165c`,
   `loaded_source_matches: true`, health `healthy`).
 - Alias set: `config.py` defaults and `TODO-CURRENT-STATUS.md` (2026-10-26):

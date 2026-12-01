@@ -170,9 +170,10 @@ def client_tool_timeout_s() -> float:
 def _cap_result(result: Any) -> Any:
     try:
         encoded = json.dumps(result, ensure_ascii=False)
+        size = len(encoded.encode("utf-8"))
     except (TypeError, ValueError, RecursionError):
         return {"ok": False, "error": "unserializable client tool result"}
-    if len(encoded.encode("utf-8")) <= MAX_TOOL_RESULT_BYTES:
+    if size <= MAX_TOOL_RESULT_BYTES:
         return result
     if isinstance(result, str):
         truncated = _cap_utf8(result, MAX_TOOL_RESULT_BYTES - 128)
@@ -255,6 +256,11 @@ class ClientToolBridge:
                     finally:
                         self._dispatches.pop(call_id)
                     result = await fut
+            except asyncio.CancelledError:
+                # Teardown owns notification once it has taken the pending calls.
+                if self._closed_reason is None and fut.cancelled():
+                    await self._notify_cancel(call_id)
+                raise
             except TimeoutError:
                 logger.warning("client_tool timeout name={} seconds={}",
                                params.function_name, self._timeout_s)

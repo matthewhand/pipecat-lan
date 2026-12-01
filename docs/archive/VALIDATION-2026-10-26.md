@@ -10,7 +10,7 @@ Session logs identify Silero VAD, STT alias, LiteLLM group and TTS model. Timing
 - Final offline suite: 72 passed. Includes delayed WAV lifecycle, cancellation, truncated WAV, existing HTTP/format/size guards and mocked LLM context/rate-limit policy.
 - Host and container pip checks: no broken requirements. Compose config and Git whitespace checks pass.
 - Final container image: sha256:02891913fdfcd4e2bc07c348062b3b54c6e516a07d37cfa059ae5c284db3165c.
-- SHA-256 comparison confirms the running container loaded the checked-out runtime source. See reports/build-20261026.json.
+- SHA-256 comparison confirms the running container loaded the checked-out runtime source. See the [build receipt](../../reports/build-20261026.json).
 - Actual synthetic WebRTC from Ubuntu-GTX 10.0.0.36 to Ubuntu-Max 10.0.0.30:8186: two consecutive spoken replies, disconnect, reconnect, then a third spoken reply. Peer connected and data channel open in both sessions. Final result: passed in 43.196 s.
 - First audible response after input finished: 2.901 s, 2.661 s, and 5.853 s. These are three samples, not production P50/P95.
 - Final stage processing samples: STT 0.787–0.874 s; LLM 1.132–4.387 s; individual TTS segments 0.406–1.392 s.

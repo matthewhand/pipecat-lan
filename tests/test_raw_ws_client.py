@@ -122,6 +122,39 @@ class FakeSocket:
         return message
 
 
+def test_wav_deadline_cancels_blocked_upload(tmp_path, monkeypatch):
+    class BlockedSocket(FakeSocket):
+        async def send(self, message):
+            await super().send(message)
+            if isinstance(message, bytes):
+                await asyncio.Future()
+
+    async def scenario():
+        ws = BlockedSocket()
+        ws.incoming.put_nowait('{"type":"ready"}')
+        closed = asyncio.Event()
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            try:
+                yield ws
+            finally:
+                closed.set()
+
+        monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
+        wav = tmp_path / "input.wav"
+        wav.write_bytes(wav_bytes())
+        prior_tasks = asyncio.all_tasks()
+        with pytest.raises(TimeoutError):
+            await raw_ws_client.run_once("ws://fixture", wav=wav, max_seconds=0.25)
+        assert isinstance(ws.sent.get_nowait(), str)
+        assert isinstance(ws.sent.get_nowait(), bytes)
+        assert closed.is_set()
+        assert asyncio.all_tasks() == prior_tasks
+
+    asyncio.run(asyncio.wait_for(scenario(), 2))
+
+
 def test_wav_busy_exits_without_sending_audio(tmp_path, monkeypatch):
     async def scenario():
         ws = FakeSocket()

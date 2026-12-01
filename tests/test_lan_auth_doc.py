@@ -1,7 +1,7 @@
 """Fixture-only checks for the LAN auth design document (issue #34)."""
 from pathlib import Path
 
-DOC = Path(__file__).resolve().parents[1] / "LAN-AUTH-DESIGN.md"
+DOC = Path(__file__).resolve().parents[1] / "docs" / "LAN-AUTH-DESIGN.md"
 
 
 def test_design_doc_is_opt_in_shared_token_default_off():

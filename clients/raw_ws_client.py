@@ -240,10 +240,12 @@ async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, o
     sink = AudioSink(out, out_wav, out_rate or rate)
     state = {"rate": rate, "first_audio_at": None, "received_audio_bytes": 0,
              "last_rx_at": None, "transcripts": []}
-    started = time.monotonic()
     try:
-        async with websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
-                                      ping_timeout=PING_SECONDS) as ws:
+        async with (
+            asyncio.timeout(max_seconds),
+            websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
+                               ping_timeout=PING_SECONDS) as ws,
+        ):
             await ws.send(json.dumps({"type": "hello", "client": "raw_ws_client", "sample_rate": rate}))
             ready = asyncio.Event()
             receiver = asyncio.create_task(_receiver(ws, sink, state, ready=ready))
@@ -262,8 +264,7 @@ async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, o
                         await asyncio.sleep(len(chunk) / 2 / rate)
                 silence = b"\x00" * (int(rate * chunk_ms / 1000) * 2)
                 speech_end = time.monotonic()
-                deadline = started + max_seconds
-                while time.monotonic() < deadline and not receiver.done():
+                while not receiver.done():
                     now = time.monotonic()
                     last = state["last_rx_at"]
                     if now >= speech_end + tail_seconds and state["first_audio_at"] and last and now - last > idle_exit:

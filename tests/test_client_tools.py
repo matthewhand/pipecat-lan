@@ -206,18 +206,34 @@ async def test_bridge_caps_oversize_results():
 
 
 @run_async
-async def test_bridge_cancellation_clears_pending():
+async def test_bridge_cancellation_notifies_client_and_clears_pending():
+    sent = []
+    dispatched = asyncio.Event()
+
     async def send(message):
-        pass
+        sent.append(message)
+        if message["type"] == "llm-function-call":
+            asyncio.get_running_loop().call_soon(dispatched.set)
 
     bridge = ct.ClientToolBridge(send, timeout_s=5.0)
-    task = asyncio.create_task(bridge.handle(FakeParams()))
-    await asyncio.sleep(0)
+    params = FakeParams()
+    task = asyncio.create_task(bridge.handle(params))
+    await asyncio.wait_for(dispatched.wait(), 2)
     assert bridge.pending == 1
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    await bridge.cancel_all()
     assert bridge.pending == 0
+    assert not params.results
+    assert [message["type"] for message in sent] == ["llm-function-call", "llm-function-call-cancel"]
+    assert sent[-1]["data"] == {"tool_call_id": "call-1"}
+
+
+def test_bridge_rejects_non_utf8_result():
+    assert ct._cap_result({"bad": "\ud800"}) == {
+        "ok": False, "error": "unserializable client tool result",
+    }
 
 
 def test_timeout_env_is_bounded(monkeypatch):
@@ -358,6 +374,14 @@ def test_voice_session_checks_budget_at_setup():
     with pytest.raises(VoiceTurnRejected, match="voice context budget"):
         setup_voice_session(settings, {"tools": [tool(f"t{i}", desc="x" * 600) for i in range(8)]},
                             has_vision=False)
+
+
+def test_voice_session_rejects_non_utf8_instructions():
+    from bot import setup_voice_session
+    from voice_policy import VoiceTurnRejected
+
+    with pytest.raises(VoiceTurnRejected, match="valid UTF-8"):
+        setup_voice_session(None, {"instructions": "\ud800"}, has_vision=False)
 
 
 def test_oversized_catalogue_does_not_reach_provider():
