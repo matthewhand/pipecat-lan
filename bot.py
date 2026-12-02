@@ -1,19 +1,27 @@
-"""LAN Pipecat voice agent; the local LiteLLM gateway owns provider routing."""
+"""LAN voice agent with an explicit, gated direct-local Ming profile."""
+import os
+from dataclasses import replace
+from config import Settings, flag
+from owner_access import configure_live_logging, prepare_live_environment
+prepare_live_environment()
 from dotenv import load_dotenv
 load_dotenv(override=False)
 
 # Keep transcripts and prompts out of persistent runner logs by default.
-import os
 import sys
 from loguru import logger
-logger.remove()
-logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
+if flag("PIPECAT_MING_LIVE", False):
+    configure_live_logging()
+else:
+    logger.remove()
+    logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
 
-from config import Settings
+from local_clients import LocalOpenAISTTService
 from lan_transport import create_transport
 from hub_tts import HubWavTTSService
 from client_tools import (
-    client_tool_timeout_s, create_bridge_and_processor, session_llm_setup,
+    DEFAULT_SYSTEM_INSTRUCTION, client_tool_timeout_s, create_bridge_and_processor,
+    session_llm_setup,
 )
 from vision_tool import VisionTool, make_litellm_vision_call
 from voice_policy import GuardedVoiceLLMService, VoiceTurnRejected, bound_context
@@ -33,10 +41,21 @@ from pipecat.services.openai.stt import OpenAISTTService
 from pipecat.workers.runner import WorkerRunner
 
 def setup_voice_session(cfg: Settings, body, *, has_vision: bool):
+    live = flag("PIPECAT_MING_LIVE", False)
+    if live and (has_vision or (isinstance(body, dict) and body.get("tools"))):
+        raise VoiceTurnRejected("Ming live voice does not enable vision or client tools")
     try:
         session = session_llm_setup(body, has_vision=has_vision)
     except UnicodeEncodeError as exc:
         raise VoiceTurnRejected("Client instructions must be valid UTF-8") from exc
+    if live:
+        if session.tools or session.allow_tools or session.client_tool_names:
+            raise VoiceTurnRejected("Ming live voice does not enable tools")
+        if session.system_instruction == DEFAULT_SYSTEM_INSTRUCTION:
+            session = replace(session, system_instruction=(
+                "You are a concise local voice assistant. Reply briefly in natural "
+                "spoken language, without verbose formatting. No external tools are available."
+            ))
     context = LLMContext(messages=[{"role": "user", "content": "a"}])
     if session.tools:
         context.set_tools(session.tools)
@@ -48,8 +67,11 @@ def setup_voice_session(cfg: Settings, body, *, has_vision: bool):
 async def bot(runner_args: RunnerArguments):
     # The runner may add diagnostic sinks after module import; reapply the
     # privacy-safe default before each voice session starts.
-    logger.remove()
-    logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
+    if flag("PIPECAT_MING_LIVE", False):
+        configure_live_logging()
+    else:
+        logger.remove()
+        logger.add(sys.stderr, level=os.getenv("PIPECAT_LOG_LEVEL", "INFO"))
     cfg = Settings.from_env()
     logger.info("voice_session vad=silero stt_alias={} llm_group={} tts_model={}",
                 cfg.stt_model, cfg.llm_model, cfg.tts_model)
@@ -58,6 +80,8 @@ async def bot(runner_args: RunnerArguments):
     # Issue #19: a WebRTC client may bring its own persona and tools in the
     # session body; without them this is the legacy generic, tool-less prompt.
     try:
+        if cfg.llm_direct_local and has_vision:
+            raise VoiceTurnRejected("Direct-local voice does not enable vision tools")
         session = setup_voice_session(cfg, getattr(runner_args, "body", None), has_vision=has_vision)
     except VoiceTurnRejected as exc:
         logger.warning("voice_session configuration rejected: {}", exc)
@@ -67,7 +91,8 @@ async def bot(runner_args: RunnerArguments):
             await runner_args.websocket.close(code=1008, reason="Invalid voice session configuration")
         return
     system_instruction = session.system_instruction
-    stt = OpenAISTTService(
+    stt_class = LocalOpenAISTTService if cfg.llm_direct_local else OpenAISTTService
+    stt = stt_class(
         api_key="local-stt-only", base_url=cfg.stt_url,
         settings=OpenAISTTService.Settings(model=cfg.stt_model),
     )
@@ -79,6 +104,7 @@ async def bot(runner_args: RunnerArguments):
         busy_wait_seconds=cfg.llm_busy_wait_seconds,
         turn_timeout_seconds=cfg.llm_turn_timeout_seconds,
         allow_tools=session.allow_tools,
+        direct_local=cfg.llm_direct_local,
         settings=GuardedVoiceLLMService.Settings(
             model=cfg.llm_model,
             system_instruction=system_instruction,
@@ -107,6 +133,7 @@ async def bot(runner_args: RunnerArguments):
     tts = HubWavTTSService(
         base_url=cfg.hub_url, model=cfg.tts_model,
         voice=cfg.tts_voice, instructions=cfg.tts_instructions,
+        ming_phrase_streaming=cfg.ming_phrase_streaming,
     )
     user, assistant = LLMContextAggregatorPair(
         LLMContext(tools=tools) if tools else LLMContext(),
@@ -123,6 +150,7 @@ async def bot(runner_args: RunnerArguments):
         processor_unusable_policy=ProcessorUnusablePolicy.END,
         enable_rtvi=enable_rtvi,
         rtvi_processor=rtvi_processor,
+        enable_tracing=False,
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
@@ -136,8 +164,11 @@ async def bot(runner_args: RunnerArguments):
 if __name__ == "__main__":
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles
-    from pipecat.runner.run import app, main
+    from pipecat.runner import run as runner
+    from owner_access import install_owner_gate
+    app = runner.app
     from readiness import install_readiness
     install_readiness(app)
     app.mount("/local", StaticFiles(directory=Path(__file__).parent / "clients" / "local", html=True), name="local-voice")
-    main()
+    install_owner_gate(runner)
+    runner.main()

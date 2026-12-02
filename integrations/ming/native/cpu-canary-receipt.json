@@ -1,0 +1,87 @@
+{
+  "schema": "ming-cpu-tts-canary-summary-v1",
+  "started_utc": "2026-12-02T21:49:26Z",
+  "finished_utc": "2026-12-02T21:49:34Z",
+  "independently_verified_utc": "2026-12-02T21:50:37Z",
+  "outcome": "passed",
+  "receipt_sha256": "d5d952a85ca5b4471572a779576ef6962a5d04c3d40eaa46635039e8cd1601c4",
+  "independent_receipt_sha256": "05ebbe71fe4b88b28b1cd838493a0b810f059ef63987cc39f9f52477886af48f",
+  "native_server_sha256": "cc282eb6f8920f90499787c3470aa1528b560432e3357bd996f5faf27582f11f",
+  "hub_binary_sha256": "f3ac45d4b5e17090893c2833ee3bbab8af2205c6f56ae16a45b4318811ba8c82",
+  "model_sha256": "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1",
+  "capabilities": {
+    "hub": {
+      "archive": false,
+      "cancel_ack": "requested",
+      "hub_protocol": "phrase-lease-v1",
+      "native_protocol": "lease-v1",
+      "stream": "sentence-chunked"
+    },
+    "native": {
+      "cancel_ack": "requested",
+      "max_entries": 128,
+      "max_run_ms": 60000,
+      "native_protocol": "lease-v1"
+    }
+  },
+  "cases": [
+    {
+      "name": "normal",
+      "completed": true,
+      "audio_seconds": 1.3,
+      "pcm_bytes": 62400,
+      "pcm_sha256": "541490a48476b6501c406b3989365a8c06048774721a2d0865533fc3c9fbde8e",
+      "first_pcm_seconds": 3.5571,
+      "call_seconds": 3.5582,
+      "frames_after_cancel": 0
+    },
+    {
+      "name": "A",
+      "completed": false,
+      "audio_seconds": 0,
+      "pcm_bytes": 0,
+      "pcm_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "first_pcm_seconds": null,
+      "call_seconds": 0.0226,
+      "frames_after_cancel": 0
+    },
+    {
+      "name": "B",
+      "completed": true,
+      "audio_seconds": 1.2,
+      "pcm_bytes": 57600,
+      "pcm_sha256": "78e00e9641d1290774afea698bf49ba12142e7e14722c1d9d28d434e9fd90709",
+      "first_pcm_seconds": 2.8526,
+      "call_seconds": 2.8538,
+      "frames_after_cancel": 0
+    }
+  ],
+  "cancel_observation": {
+    "native_active_before_cancel": 1,
+    "native_active_after_cancel": 1,
+    "first_observed_idle_ms": 154.1,
+    "poll_interval_ms": 50,
+    "definition": "Time from task cancel request to first sampled zero native active slots; not a universal cancellation bound",
+    "next_request_admitted_after_idle": true,
+    "direct_native_202_vs_200_observed": false
+  },
+  "peak_cgroup_memory_bytes": 1483591680,
+  "swap_bytes": 0,
+  "gpu_devices_present": false,
+  "network_interfaces": [
+    "lo"
+  ],
+  "ipv4_routes": 0,
+  "speech_archive_file_count": 0,
+  "actual_wav_independently_checked": true,
+  "all_owned_processes_absent": true,
+  "temporary_units_absent": true,
+  "limitations": [
+    "CPU TTS synthetic text only",
+    "No LLM inference",
+    "No WebRTC microphone/speaker acceptance",
+    "No GPU/ROCm/APU acceptance",
+    "Not a sustained throughput or latency SLO proof",
+    "Audible intelligibility not evaluated"
+  ]
+}

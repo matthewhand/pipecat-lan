@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
-from openai import APIStatusError
+from openai import APIError, APIStatusError, AsyncOpenAI
 from pipecat.adapters.llm.services.open_ai_adapter import OpenAILLMAdapter
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.utils.types import NOT_GIVEN
@@ -163,7 +163,7 @@ class GuardedVoiceLLMService(OpenAILLMService):
                  reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60,
                  busy_wait_seconds: float = BUSY_WAIT_SECONDS,
                  turn_timeout_seconds: float = TURN_TIMEOUT_SECONDS,
-                 allow_tools: bool = False, **kwargs):
+                 allow_tools: bool = False, direct_local: bool = False, **kwargs):
         if not (2048 <= context_tokens <= CONTEXT_WINDOW_TOKENS and
                 32 <= reply_tokens <= REPLY_TOKENS and
                 30 <= cooldown_seconds <= 300):
@@ -177,10 +177,31 @@ class GuardedVoiceLLMService(OpenAILLMService):
         self._busy_wait_seconds = busy_wait_seconds
         self._turn_timeout_seconds = turn_timeout_seconds
         self._allow_tools = allow_tools
+        self._direct_local = direct_local
         super().__init__(retry_on_timeout=False, **kwargs)
         # OpenAI Python SDK normally retries failed requests twice by default.
         # Pipecat must not amplify provider/LiteLLM 429s.
         self._client = self._client.with_options(max_retries=0, timeout=45.0)
+
+    def create_client(self, api_key=None, base_url=None, organization=None,
+                      project=None, default_headers=None, **kwargs):
+        if not self._direct_local:
+            return super().create_client(api_key=api_key, base_url=base_url,
+                                         organization=organization, project=project,
+                                         default_headers=default_headers, **kwargs)
+        from config import loopback_api_url
+        from local_clients import local_http_client
+        loopback_api_url(base_url, "LITELLM_BASE_URL")
+        return AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0,
+                           timeout=45.0, http_client=local_http_client(),
+                           organization="", project="", default_headers=default_headers)
+
+    async def cleanup(self):
+        try:
+            await super().cleanup()
+        finally:
+            if self._direct_local:
+                await self._client.close()
 
     async def _reject(self, description: str):
         # A 429 or a busy turn is transient, not grounds to permanently mark
@@ -233,6 +254,12 @@ class GuardedVoiceLLMService(OpenAILLMService):
                         _cooldown_seconds(exc, self._cooldown_seconds)
                     )
                     return await self._reject("Voice LLM rate-limited; cooldown active")
+                if self._direct_local:
+                    return await self._reject("Local voice model is unavailable")
+                raise
+            except APIError:
+                if self._direct_local:
+                    return await self._reject("Local voice model is unavailable")
                 raise
         finally:
             _TURN_LOCK.release()

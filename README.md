@@ -1,8 +1,12 @@
 # Pipecat LAN voice service
 
-Talk to a voice assistant from a browser over WebRTC or from a thin client over a raw PCM WebSocket. Pipecat connects speech recognition, a configurable LLM gateway and speech synthesis. The local browser page serves its own interface and requests microphone access when you select **Connect**.
+Talk to a voice assistant from a browser over WebRTC or from a thin client over a raw PCM WebSocket. Pipecat connects speech recognition, a configurable LLM endpoint and speech synthesis. The local browser page serves its own interface and requests microphone access when you select **Connect**.
 
-The Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan-private/issues/23) remains open. The optional [Ming speech synthesis profile](docs/MING_TTS_CANARY_20261130.md) has separate offline coverage.
+The legacy Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan-private/issues/23) remains open. The earlier [Ming speech synthesis candidate](docs/MING_TTS_CANARY_20261130.md) has retained offline coverage.
+
+## Ming owner-gated local profile
+
+The [Ming live-profile source and operator checklist](docs/MING_LIVE_20261203.md) add opt-in phrase streaming through audio.cpp-hub and native Ming, an owner ingress gate, direct local LLM/STT clients, and an offline-derived image recipe. Ming supplies speech synthesis; Pipecat owns the browser conversation. These files are source preparation, not evidence of a deployed service or a successful physical spoken turn. The legacy profile remains unchanged.
 
 ## Browser preview
 

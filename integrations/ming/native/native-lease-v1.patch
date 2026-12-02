@@ -1,0 +1,971 @@
+--- a/app/server/busy_guard.h
++++ b/app/server/busy_guard.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include "engine/framework/runtime/cancellation.h"
++
++#include <algorithm>
+ #include <atomic>
+ #include <chrono>
+ #include <cstdint>
+@@ -99,10 +102,37 @@
+     // `label` identifies the model in the error message. Throws ServerBusyError when
+     // timeout_ms is positive and either the current holder has already overrun (fail
+     // fast, no wait) or the wait itself times out.
+-    Lock acquire(int timeout_ms, std::string_view label) {
++    Lock acquire(int timeout_ms, std::string_view label,
++                 const engine::runtime::CancellationCheck & cancelled = {}) {
+         std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
+-        if (timeout_ms <= 0) {
+-            lock.lock();  // guard disabled: original unbounded wait
++        engine::runtime::check_request_not_cancelled(cancelled);
++        if (cancelled) {
++            // Bounded wakeups ensure client disconnects leave the queue.
++            // A GPU kernel running under another owner's lock is not touched.
++            const auto deadline = timeout_ms > 0
++                ? std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms)
++                : std::chrono::steady_clock::time_point::max();
++            while (true) {
++                engine::runtime::check_request_not_cancelled(cancelled);
++                if (model_run_has_overrun(busy_since_ms_.load(std::memory_order_acquire),
++                                          steady_now_ms(), timeout_ms)) {
++                    throw ServerBusyError("model '" + std::string(label) +
++                        "': current inference exceeded busy_timeout_ms");
++                }
++                const auto now = std::chrono::steady_clock::now();
++                if (now >= deadline) {
++                    throw ServerBusyError("model '" + std::string(label) +
++                        "': timed out waiting for an inference lock");
++                }
++                auto slice = std::chrono::milliseconds(10);
++                if (timeout_ms > 0) {
++                    slice = std::min(slice,
++                        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
++                }
++                if (lock.try_lock_for(slice)) break;
++            }
++        } else if (timeout_ms <= 0) {
++            lock.lock();  // unchanged policy for ordinary requests
+         } else {
+             // If the current holder has already run past the timeout, treat it as
+             // wedged and fail fast rather than queue behind it -- this is what stops
+@@ -122,6 +152,7 @@
+                     std::to_string(timeout_ms) + " ms waiting for the inference lock");
+             }
+         }
++        engine::runtime::check_request_not_cancelled(cancelled);
+         busy_since_ms_.store(steady_now_ms(), std::memory_order_release);
+         return Lock(*this, std::move(lock));
+     }
+--- a/app/server/http.cpp
++++ b/app/server/http.cpp
+@@ -1,4 +1,5 @@
+ #include "http.h"
++#include "speech_cancellation.h"
+ 
+ #include "engine/framework/debug/trace.h"
+ #include "engine/framework/io/json.h"
+@@ -66,6 +67,12 @@
+     switch (status) {
+     case 200:
+         return "OK";
++    case 201:
++        return "Created";
++    case 202:
++        return "Accepted";
++    case 409:
++        return "Conflict";
+     case 204:
+         return "No Content";
+     case 400:
+@@ -80,6 +87,8 @@
+         return "Payload Too Large";
+     case 500:
+         return "Internal Server Error";
++    case 499:
++        return "Client Closed Request";
+     case 503:
+         return "Service Unavailable";
+     default:
+@@ -595,7 +604,15 @@
+             slot.append(value);
+             continue;
+         }
+-        request.headers[name] = value;
++        if ((name == "x-audiocpp-cooperative-cancel" ||
++             name == "x-audiocpp-request-id" || name == "x-audiocpp-cancel-key") &&
++            request.headers.find(name) != request.headers.end()) {
++            // Ambiguous capability fields fail strict validation instead of
++            // silently choosing whichever copy a proxy or parser keeps last.
++            request.headers[name].append(",").append(value);
++        } else {
++            request.headers[name] = value;
++        }
+     }
+ 
+     const auto transfer_encoding_it = request.headers.find("transfer-encoding");
+@@ -772,9 +789,19 @@
+ 
+ void handle_client(SocketHandle client, IHttpHandler & handler, uint64_t max_request_body_bytes) {
+     UniqueSocket socket(client);
++    bool lease_protocol = false;
+     try {
+         std::string leftover;
+         auto request = read_http_request(socket.get(), max_request_body_bytes, leftover);
++        // Lease-v1 uses an explicit operation capability. TCP read EOF
++        // alone cannot distinguish a full close from a valid write-half-close.
++        auto cancellation = prepare_speech_cancellation(request);
++        lease_protocol = cancellation.response.has_value() || bool(cancellation.lease);
++        if (cancellation.response) {
++            send_all(socket.get(), serialize_response(*cancellation.response));
++            return;
++        }
++        if (cancellation.lease) set_send_timeout(socket.get(), 5000);
+         const bool incremental_body = wants_incremental_body(request);
+         // Asked for once, before the stream exists, because the streambuf takes its
+         // bounds at construction. The handler resolves them from server config and
+@@ -800,7 +827,11 @@
+         if (incremental_body) {
+             request.body_stream = &body_stream;
+         }
+-        const auto response = handler.handle(request);
++        auto response = handler.handle(request);
++        if (cancellation.lease) {
++            response.headers["X-AudioCpp-Cancellation-Protocol"] = "lease-v1";
++            engine::runtime::check_request_not_cancelled(request.cancellation_requested);
++        }
+         if (response.stream_body) {
+             send_all(socket.get(), serialize_stream_headers(response));
+             ChunkedHttpStreamWriter writer(socket.get());
+@@ -821,12 +852,19 @@
+         } else {
+             send_all(socket.get(), serialize_response(response));
+         }
++    } catch (const engine::runtime::RequestCancelledError &) {
++        try {
++            send_all(socket.get(), serialize_response(speech_control_response(499, "")));
++        } catch (const std::exception &) {
++            // The requester may already be gone; no worker or lease is retained.
++        }
+     } catch (const std::exception & ex) {
+         if (engine::debug::log_enabled()) {
+             engine::debug::log_message(std::string("[SERVER_HTTP_DEBUG] http.error ") + ex.what());
+         }
+         try {
+-            send_all(socket.get(), serialize_response(error_response(500, ex.what(), "server_error")));
++            send_all(socket.get(), serialize_response(lease_protocol ? speech_control_response(500, "") :
++                error_response(500, ex.what(), "server_error")));
+         } catch (const std::exception & send_error) {
+             std::cerr << "audiocpp_server failed to send error response: " << send_error.what() << "\n";
+         }
+--- a/app/server/http.h
++++ b/app/server/http.h
+@@ -1,4 +1,6 @@
+ #pragma once
++
++#include "engine/framework/runtime/cancellation.h"
+ 
+ #include <cstdint>
+ #include <functional>
+@@ -41,6 +43,9 @@
+     std::string query;  // raw query string, e.g. "model=pocket-tts" (no leading '?')
+     std::unordered_map<std::string, std::string> headers;
+     std::string body;
++    // The transport fills this only for normal synchronous speech requests.
++    // Valid while handle() runs and its owner still holds the accepted socket.
++    engine::runtime::CancellationCheck cancellation_requested;
+ 
+     // Non-null only for a route that opts into an incremental body AND whose
+     // client declared `Transfer-Encoding: chunked`. The body is then NOT collected
+@@ -64,6 +69,15 @@
+     // as an exception rather than as a silently short body.
+     std::istream * body_stream = nullptr;
+ };
++
++// Explicit opt-in avoids changing HTTP/1.1 clients that half-close their
++// request-writing side while still expecting a response. Header keys are
++// normalized to lower case by the existing HTTP parser.
++inline bool wants_cooperative_speech_cancel(const HttpRequest & request) {
++    if (request.method != "POST" || request.path != "/v1/audio/speech") return false;
++    const auto it = request.headers.find("x-audiocpp-cooperative-cancel");
++    return it != request.headers.end() && (it->second == "1" || it->second == "true");
++}
+ 
+ struct HttpResponse {
+     int status = 200;
+--- a/app/server/model_slots.h
++++ b/app/server/model_slots.h
+@@ -71,12 +71,27 @@
+             if (!waiter_->granted) { return std::nullopt; }
+             return take();
+         }
+-        Lock acquire() {
++        Lock acquire(const engine::runtime::CancellationCheck & cancelled = {}) {
+             if (!owner_) { throw std::logic_error("admission already consumed"); }
+             std::unique_lock<std::mutex> lock(owner_->mutex_);
+             const auto ready = [&] { return waiter_->granted || waiter_->expired; };
+-            if (waiter_->deadline) { waiter_->cv.wait_until(lock, *waiter_->deadline, ready); }
+-            else { waiter_->cv.wait(lock, ready); }
++            if (cancelled) {
++                // Poll the caller's socket while waiting. Unwinding the
++                // Pending object removes its waiter or relinquishes a grant.
++                while (!ready()) {
++                    engine::runtime::check_request_not_cancelled(cancelled);
++                    const auto next = std::chrono::steady_clock::now() + std::chrono::milliseconds(10);
++                    waiter_->cv.wait_until(lock,
++                        waiter_->deadline ? std::min(*waiter_->deadline, next) : next, ready);
++                    if (waiter_->deadline && std::chrono::steady_clock::now() >= *waiter_->deadline)
++                        break;
++                }
++                engine::runtime::check_request_not_cancelled(cancelled);
++            } else if (waiter_->deadline) {
++                waiter_->cv.wait_until(lock, *waiter_->deadline, ready);
++            } else {
++                waiter_->cv.wait(lock, ready);
++            }
+             if (!waiter_->granted) {
+                 owner_->cancel_waiter(waiter_);
+                 owner_ = nullptr;
+@@ -122,10 +137,13 @@
+         }
+         count_ = count;
+     }
+-    Lock acquire_run(int timeout_ms, std::string_view label) {
++    Lock acquire_run(int timeout_ms, std::string_view label,
++                     const engine::runtime::CancellationCheck & cancelled = {}) {
++        engine::runtime::check_request_not_cancelled(cancelled);
+         std::unique_lock<std::mutex> lock(mutex_);
+         const int slot = free_slot();
+         if (!exclusive_ && queue_.empty() && slot >= 0) {
++            engine::runtime::check_request_not_cancelled(cancelled);
+             since_[slot] = steady_now_ms();
+             return Lock(*this, slot);
+         }
+@@ -142,7 +160,7 @@
+         if (any_active && all_overrun) { throw ServerBusyError("model '" + std::string(label) + "': all active slots exceeded busy_timeout_ms"); }
+         auto pending = enqueue(false, timeout_ms, label);
+         lock.unlock();
+-        return pending.acquire();
++        return pending.acquire(cancelled);
+     }
+     Pending queue_management(int timeout_ms, std::string_view label) {
+         std::lock_guard<std::mutex> lock(mutex_);
+--- a/app/server/parallel_http.cpp
++++ b/app/server/parallel_http.cpp
+@@ -1,4 +1,5 @@
+ #include "parallel_http.h"
++#include "speech_cancellation.h"
+ 
+ // Transport framing copied from the legacy listener at 612c5e9f. The new
+ // listener owns and drains workers; the original translation unit is unchanged.
+@@ -73,6 +74,12 @@
+     switch (status) {
+     case 200:
+         return "OK";
++    case 201:
++        return "Created";
++    case 202:
++        return "Accepted";
++    case 409:
++        return "Conflict";
+     case 204:
+         return "No Content";
+     case 400:
+@@ -87,6 +94,8 @@
+         return "Payload Too Large";
+     case 500:
+         return "Internal Server Error";
++    case 499:
++        return "Client Closed Request";
+     case 503:
+         return "Service Unavailable";
+     default:
+@@ -657,7 +666,15 @@
+             slot.append(value);
+             continue;
+         }
+-        request.headers[name] = value;
++        if ((name == "x-audiocpp-cooperative-cancel" ||
++             name == "x-audiocpp-request-id" || name == "x-audiocpp-cancel-key") &&
++            request.headers.find(name) != request.headers.end()) {
++            // Ambiguous capability fields fail strict validation instead of
++            // silently choosing whichever copy a proxy or parser keeps last.
++            request.headers[name].append(",").append(value);
++        } else {
++            request.headers[name] = value;
++        }
+     }
+ 
+     const auto transfer_encoding_it = request.headers.find("transfer-encoding");
+@@ -829,9 +846,19 @@
+ }
+ 
+ void handle_client(SocketHandle client, IHttpHandler & handler, uint64_t max_request_body_bytes) {
++    bool lease_protocol = false;
+     try {
+         std::string leftover;
+         auto request = read_http_request(client, max_request_body_bytes, leftover);
++        // Lease-v1 uses an explicit operation capability. TCP read EOF
++        // alone cannot distinguish a full close from a valid write-half-close.
++        auto cancellation = prepare_speech_cancellation(request);
++        lease_protocol = cancellation.response.has_value() || bool(cancellation.lease);
++        if (cancellation.response) {
++            send_all(client, serialize_response(*cancellation.response));
++            return;
++        }
++        if (cancellation.lease) set_send_timeout(client, 5000);
+         const bool incremental_body = wants_incremental_body(request);
+         // Asked for once, before the stream exists, because the streambuf takes its
+         // bounds at construction. The handler resolves them from server config and
+@@ -857,7 +884,11 @@
+         if (incremental_body) {
+             request.body_stream = &body_stream;
+         }
+-        const auto response = handler.handle(request);
++        auto response = handler.handle(request);
++        if (cancellation.lease) {
++            response.headers["X-AudioCpp-Cancellation-Protocol"] = "lease-v1";
++            engine::runtime::check_request_not_cancelled(request.cancellation_requested);
++        }
+         if (response.stream_body) {
+             send_all(client, serialize_stream_headers(response));
+             ChunkedHttpStreamWriter writer(client);
+@@ -878,12 +909,19 @@
+         } else {
+             send_all(client, serialize_response(response));
+         }
++    } catch (const engine::runtime::RequestCancelledError &) {
++        try {
++            send_all(client, serialize_response(speech_control_response(499, "")));
++        } catch (const std::exception &) {
++            // The requester may already be gone; no worker or lease is retained.
++        }
+     } catch (const std::exception & ex) {
+         if (engine::debug::log_enabled()) {
+             engine::debug::log_message(std::string("[SERVER_HTTP_DEBUG] http.error ") + ex.what());
+         }
+         try {
+-            send_all(client, serialize_response(error_response(500, ex.what(), "server_error")));
++            send_all(client, serialize_response(lease_protocol ? speech_control_response(500, "") :
++                error_response(500, ex.what(), "server_error")));
+         } catch (const std::exception & send_error) {
+             std::cerr << "audiocpp_server failed to send error response: " << send_error.what() << "\n";
+         }
+--- a/app/server/parallel_runtime.cpp
++++ b/app/server/parallel_runtime.cpp
+@@ -856,7 +856,8 @@
+ 
+ ModelSlots::Lock ParallelServerState::acquire_model_run(
+     LoadedModel & model,
+-    std::optional<int> request_timeout_ms, bool exclusive) {
++    std::optional<int> request_timeout_ms, bool exclusive,
++    const engine::runtime::CancellationCheck & cancelled) {
+     int timeout_ms = 0;
+     std::string model_id;
+     {
+@@ -866,12 +867,14 @@
+             request_timeout_ms);
+         model_id = model.config.id;
+     }
+-    return exclusive ? model.busy.acquire(timeout_ms, model_id) : model.busy.acquire_run(timeout_ms, model_id);
++    return exclusive ? model.busy.acquire(timeout_ms, model_id)
++                     : model.busy.acquire_run(timeout_ms, model_id, cancelled);
+ }
+ 
+ ParallelServerState::RequestLease ParallelServerState::bind_request(
+-    LoadedModel & model, std::optional<int> timeout) {
+-    return std::make_shared<ModelSlots::Lock>(acquire_model_run(model, timeout));
++    LoadedModel & model, std::optional<int> timeout,
++    const engine::runtime::CancellationCheck & cancelled) {
++    return std::make_shared<ModelSlots::Lock>(acquire_model_run(model, timeout, false, cancelled));
+ }
+ 
+ ParallelServerState::TimedTaskResult ParallelServerState::run_model(
+@@ -880,7 +883,7 @@
+     std::optional<int> busy_timeout_ms,
+     RequestLease request_lease) {
+     std::optional<ModelSlots::Lock> lock;
+-    if (!request_lease) { lock.emplace(acquire_model_run(model, busy_timeout_ms)); }
++    if (!request_lease) { lock.emplace(acquire_model_run(model, busy_timeout_ms, false, request.cancellation_requested)); }
+     const size_t slot = request_lease ? request_lease->slot() : lock->slot();
+     ensure_model_loaded_locked(model);
+     auto & session = model.leased_session(slot);
+@@ -889,8 +892,11 @@
+         throw std::runtime_error("configured model does not provide offline execution: " + model.config.id);
+     }
+     const auto started = Clock::now();
++    engine::runtime::check_request_not_cancelled(request.cancellation_requested);
+     session.prepare(engine::runtime::build_preparation_request(request));
++    engine::runtime::check_request_not_cancelled(request.cancellation_requested);
+     auto result = offline->run(request);
++    engine::runtime::check_request_not_cancelled(request.cancellation_requested);
+     // Mark activity at completion too: idle unload must measure from when the
+     // request finished, not when it started, or a long inference would look idle
+     // (and be unloaded) the moment it returns.
+@@ -966,12 +972,15 @@
+     return run_streaming_model_impl(model, request, &audio, event_sink, busy_timeout_ms, std::move(request_lease));
+ }
+ 
+-HttpResponse ParallelServerState::handle_speech(const std::string & body_text) {
++HttpResponse ParallelServerState::handle_speech(
++    const std::string & body_text, const engine::runtime::CancellationCheck & cancelled) {
++    engine::runtime::check_request_not_cancelled(cancelled);
+     const auto body = engine::io::json::parse(body_text);
+     auto & model = require_model(body);
+     const auto busy_timeout_ms = parse_busy_timeout_override(body);
+-    auto request_lease = bind_request(model, busy_timeout_ms);
+-    const auto request = build_speech_request(model, body);
++    auto request = build_speech_request(model, body);
++    request.cancellation_requested = cancelled;
++    auto request_lease = bind_request(model, busy_timeout_ms, cancelled);
+     if (body.find("stream_format") != nullptr || bool_field(body, "stream", false)) {
+         return handle_speech_stream(model, request, body, request_lease);
+     }
+--- a/app/server/parallel_runtime.h
++++ b/app/server/parallel_runtime.h
+@@ -111,7 +111,8 @@
+     // Only parallel requests bind a lease before reading configuration/preparing
+     // inputs. The shared lease also owns deferred stream/batch callbacks.
+     using RequestLease = std::shared_ptr<ModelSlots::Lock>;
+-    RequestLease bind_request(LoadedModel & model, std::optional<int> timeout);
++    RequestLease bind_request(LoadedModel & model, std::optional<int> timeout,
++                              const engine::runtime::CancellationCheck & cancelled = {});
+     void unload_registered_models(const std::vector<std::pair<std::string, LoadedModel *>> & registered,
+                                   std::vector<std::string> & unloaded);
+     // Controlled runtime tests supply loaders and barriers without product flags.
+@@ -121,7 +122,9 @@
+     // Acquire the model's run guard. `request_timeout_ms` is the caller-supplied
+     // override, clamped by this model's configured ceiling. Throws ServerBusyError
+     // (-> HTTP 503) once the effective timeout has elapsed.
+-    ModelSlots::Lock acquire_model_run(LoadedModel & model, std::optional<int> request_timeout_ms, bool exclusive = false);
++    ModelSlots::Lock acquire_model_run(LoadedModel & model, std::optional<int> request_timeout_ms,
++                                       bool exclusive = false,
++                                       const engine::runtime::CancellationCheck & cancelled = {});
+ 
+     // Server policy for this model: its own busy_timeout_ms if set, else the
+     // top-level config value.
+@@ -201,7 +204,8 @@
+         const std::function<void(const engine::runtime::StreamEvent &)> & event_sink = {},
+         std::optional<int> busy_timeout_ms = std::nullopt,
+         RequestLease request_lease = {});
+-    HttpResponse handle_speech(const std::string & body_text);
++    HttpResponse handle_speech(const std::string & body_text,
++                               const engine::runtime::CancellationCheck & cancelled = {});
+     HttpResponse handle_speech_stream(
+         LoadedModel & model,
+         const engine::runtime::TaskRequest & request,
+--- a/app/server/request_dispatch.h
++++ b/app/server/request_dispatch.h
+@@ -103,7 +103,7 @@
+       }
+ #endif
+       else if (request.method == "POST" && request.path == "/v1/audio/speech") {
+-        response = state.handle_speech(request.body);
++        response = state.handle_speech(request.body, request.cancellation_requested);
+       } else if (request.method == "POST" &&
+                  request.path == "/v1/audio/speech/live") {
+         response = state.handle_speech_live(request);
+@@ -155,6 +155,9 @@
+                                     "not_found");
+         }
+       }
++    } catch (const engine::runtime::RequestCancelledError &) {
++      // Usually the caller is gone; never claim an interrupted run was a server fault.
++      response = error_response(499, "request cancelled", "request_cancelled");
+     } catch (const engine::runtime::CapacityError &ex) {
+       // The request is too big for the device, which is the caller's to fix --
+       // reporting it as 500 sends them looking for a server fault that is not
+--- a/app/server/runtime.cpp
++++ b/app/server/runtime.cpp
+@@ -778,7 +778,8 @@
+ 
+ BusyGuard::Lock ServerState::acquire_model_run(
+     LoadedModel & model,
+-    std::optional<int> request_timeout_ms) {
++    std::optional<int> request_timeout_ms,
++    const engine::runtime::CancellationCheck & cancelled) {
+     int timeout_ms = 0;
+     std::string model_id;
+     {
+@@ -788,21 +789,24 @@
+             request_timeout_ms);
+         model_id = model.config.id;
+     }
+-    return model.busy.acquire(timeout_ms, model_id);
++    return model.busy.acquire(timeout_ms, model_id, cancelled);
+ }
+ 
+ ServerState::TimedTaskResult ServerState::run_model(
+     LoadedModel & model,
+     const engine::runtime::TaskRequest & request,
+     std::optional<int> busy_timeout_ms) {
+-    BusyGuard::Lock lock = acquire_model_run(model, busy_timeout_ms);
++    BusyGuard::Lock lock = acquire_model_run(model, busy_timeout_ms, request.cancellation_requested);
+     ensure_model_loaded_locked(model);
+     if (model.offline == nullptr) {
+         throw std::runtime_error("configured model does not provide offline execution: " + model.config.id);
+     }
+     const auto started = Clock::now();
++    engine::runtime::check_request_not_cancelled(request.cancellation_requested);
+     model.session->prepare(engine::runtime::build_preparation_request(request));
++    engine::runtime::check_request_not_cancelled(request.cancellation_requested);
+     auto result = model.offline->run(request);
++    engine::runtime::check_request_not_cancelled(request.cancellation_requested);
+     // Mark activity at completion too: idle unload must measure from when the
+     // request finished, not when it started, or a long inference would look idle
+     // (and be unloaded) the moment it returns.
+@@ -871,10 +875,13 @@
+     return run_streaming_model_impl(model, request, &audio, event_sink, busy_timeout_ms);
+ }
+ 
+-HttpResponse ServerState::handle_speech(const std::string & body_text) {
++HttpResponse ServerState::handle_speech(
++    const std::string & body_text, const engine::runtime::CancellationCheck & cancelled) {
++    engine::runtime::check_request_not_cancelled(cancelled);
+     const auto body = engine::io::json::parse(body_text);
+     auto & model = require_model(body);
+-    const auto request = build_speech_request(model, body);
++    auto request = build_speech_request(model, body);
++    request.cancellation_requested = cancelled;
+     if (body.find("stream_format") != nullptr || bool_field(body, "stream", false)) {
+         return handle_speech_stream(model, request, body);
+     }
+--- a/app/server/runtime.h
++++ b/app/server/runtime.h
+@@ -97,7 +97,8 @@
+     // Acquire the model's run guard. `request_timeout_ms` is the caller-supplied
+     // override, clamped by this model's configured ceiling. Throws ServerBusyError
+     // (-> HTTP 503) once the effective timeout has elapsed.
+-    BusyGuard::Lock acquire_model_run(LoadedModel & model, std::optional<int> request_timeout_ms);
++    BusyGuard::Lock acquire_model_run(LoadedModel & model, std::optional<int> request_timeout_ms,
++                                     const engine::runtime::CancellationCheck & cancelled = {});
+ 
+     // Server policy for this model: its own busy_timeout_ms if set, else the
+     // top-level config value.
+@@ -170,7 +171,8 @@
+         const minitts::app::AudioChunkStream & audio,
+         const std::function<void(const engine::runtime::StreamEvent &)> & event_sink = {},
+         std::optional<int> busy_timeout_ms = std::nullopt);
+-    HttpResponse handle_speech(const std::string & body_text);
++    HttpResponse handle_speech(const std::string & body_text,
++                               const engine::runtime::CancellationCheck & cancelled = {});
+     HttpResponse handle_speech_stream(
+         LoadedModel & model,
+         const engine::runtime::TaskRequest & request,
+--- /dev/null
++++ b/app/server/speech_cancellation.h
+@@ -0,0 +1,266 @@
++#pragma once
++
++#include "http.h"
++#include "engine/framework/io/json.h"
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <string>
++#include <unordered_map>
++
++namespace minitts::server {
++
++// Private opt-in protocol. IDs are not authority: each reservation also needs a
++// fresh 256-bit capability generated by a CSPRNG. Never log or return that key.
++// This registry protects operation ownership, not access to the LAN service.
++class SpeechCancellationRegistry {
++    struct Entry {
++        std::string key;
++        std::string model;
++        std::atomic<bool> cancelled{false};
++        enum class Phase { Reserved, Running, Finished } phase = Phase::Reserved;
++        int64_t reserved_until = 0;
++        int64_t running_until = 0;
++        int64_t finished_until = 0;
++    };
++public:
++    using Now = std::function<int64_t()>;
++    static constexpr size_t kMaxEntries = 128;
++    static constexpr int64_t kReservationMs = 30000;
++    static constexpr int64_t kRunMs = 60000;
++    static constexpr int64_t kFinishedMs = 60000;
++
++    static int64_t steady_ms() {
++        return std::chrono::duration_cast<std::chrono::milliseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
++
++    explicit SpeechCancellationRegistry(Now now = steady_ms) : now_(std::move(now)) {}
++
++    class Lease {
++    public:
++        Lease(const Lease &) = delete;
++        Lease & operator=(const Lease &) = delete;
++        ~Lease() { owner_->finish(id_, entry_); }
++
++        engine::runtime::CancellationCheck check() const {
++            // Entry ownership stays independent of future map entries. Deadline
++            // expiry requests a cooperative stop; it does not release model state.
++            return [entry = entry_, now = owner_->now_] {
++                return entry->cancelled.load(std::memory_order_acquire) ||
++                       now() >= entry->running_until;
++            };
++        }
++    private:
++        friend class SpeechCancellationRegistry;
++        Lease(SpeechCancellationRegistry * owner, std::string id,
++              std::shared_ptr<Entry> entry)
++            : owner_(owner), id_(std::move(id)), entry_(std::move(entry)) {}
++        SpeechCancellationRegistry * owner_;
++        std::string id_;
++        std::shared_ptr<Entry> entry_;
++    };
++
++    struct BeginResult {
++        int status;
++        std::unique_ptr<Lease> lease;
++    };
++
++    int reserve(const std::string & id, const std::string & key,
++                const std::string & model) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        const auto now = now_();
++        prune(now);
++        if (entries_.find(id) != entries_.end()) return 409;
++        if (entries_.size() >= kMaxEntries) return 503;
++        auto entry = std::make_shared<Entry>();
++        entry->key = key;
++        entry->model = model;
++        entry->reserved_until = now + kReservationMs;
++        entries_.emplace(id, std::move(entry));
++        return 201;
++    }
++
++    BeginResult begin(const std::string & id, const std::string & key,
++                      const std::string & model) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        const auto now = now_();
++        prune(now);
++        auto entry = matching(id, key, model);
++        if (!entry) return {404, {}};
++        if (entry->phase != Entry::Phase::Reserved) return {409, {}};
++        if (entry->cancelled.load(std::memory_order_acquire)) return {499, {}};
++        // Allocate before claiming the operation. A failed allocation leaves the
++        // reservation available; it cannot manufacture an unowned running lease.
++        auto lease = std::unique_ptr<Lease>(new Lease(this, id, entry));
++        entry->running_until = now + kRunMs;
++        entry->phase = Entry::Phase::Running;
++        return {200, std::move(lease)};
++    }
++
++    int cancel(const std::string & id, const std::string & key,
++               const std::string & model) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        prune(now_());
++        auto entry = matching(id, key, model);
++        if (!entry) return 404;
++        if (entry->phase == Entry::Phase::Finished) return 200;
++        entry->cancelled.store(true, std::memory_order_release);
++        return 202;  // Requested only. The model still owns its execution lease.
++    }
++
++    size_t size() const {
++        std::lock_guard<std::mutex> lock(mutex_);
++        return entries_.size();
++    }
++
++private:
++    static bool same_key(const std::string & a, const std::string & b) {
++        if (a.size() != b.size()) return false;
++        unsigned difference = 0;
++        for (size_t i = 0; i < a.size(); ++i)
++            difference |= static_cast<unsigned char>(a[i]) ^
++                          static_cast<unsigned char>(b[i]);
++        return difference == 0;
++    }
++
++    std::shared_ptr<Entry> matching(const std::string & id, const std::string & key,
++                                   const std::string & model) {
++        const auto it = entries_.find(id);
++        if (it == entries_.end() || !same_key(it->second->key, key) ||
++            it->second->model != model) return {};
++        return it->second;
++    }
++
++    void finish(const std::string & id, const std::shared_ptr<Entry> & entry) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        const auto it = entries_.find(id);
++        if (it == entries_.end() || it->second != entry) return;
++        entry->phase = Entry::Phase::Finished;
++        entry->finished_until = now_() + kFinishedMs;
++    }
++
++    void prune(int64_t now) {
++        for (auto it = entries_.begin(); it != entries_.end();) {
++            const auto & e = *it->second;
++            if ((e.phase == Entry::Phase::Reserved && now >= e.reserved_until) ||
++                (e.phase == Entry::Phase::Finished && now >= e.finished_until))
++                it = entries_.erase(it);
++            else ++it;  // Running work is NEVER removed or released by time alone.
++        }
++    }
++
++    Now now_;
++    mutable std::mutex mutex_;
++    std::unordered_map<std::string, std::shared_ptr<Entry>> entries_;
++};
++
++inline SpeechCancellationRegistry & speech_cancellation_registry() {
++    static SpeechCancellationRegistry registry;
++    return registry;
++}
++
++inline bool lower_hex(const std::string & value, size_t length) {
++    if (value.size() != length) return false;
++    for (const char c : value)
++        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
++    return true;
++}
++
++inline HttpResponse speech_control_response(int status, const std::string & state) {
++    HttpResponse response;
++    response.status = status;
++    response.content_type = "application/json";
++    response.headers["X-AudioCpp-Cancellation-Protocol"] = "lease-v1";
++    if (status == 201)
++        response.body = "{\"state\":\"reserved\",\"protocol\":\"lease-v1\",\"expires_in_ms\":30000}";
++    else if (status == 200 || status == 202)
++        response.body = "{\"state\":\"" + state + "\"}";
++    else
++        // Never echo request IDs, keys, model names or malformed body contents.
++        response.body = "{\"error\":{\"type\":\"speech_cancellation_rejected\",\"status\":" +
++                        std::to_string(status) + "}}";
++    return response;
++}
++
++struct SpeechCancellationDispatch {
++    std::optional<HttpResponse> response;
++    std::unique_ptr<SpeechCancellationRegistry::Lease> lease;
++};
++
++// Called after parsing the bounded request and BEFORE entering model handlers.
++// Control requests therefore do not queue behind native model admission.
++inline SpeechCancellationDispatch prepare_speech_cancellation(
++    HttpRequest & request,
++    SpeechCancellationRegistry & registry = speech_cancellation_registry()) {
++    SpeechCancellationDispatch result;
++    const bool capabilities = request.path == "/v1/audio/speech/capabilities";
++    const bool reserve = request.path == "/v1/audio/speech/requests";
++    const bool cancel = request.path == "/v1/audio/speech/cancel";
++    const bool speech = request.path == "/v1/audio/speech";
++    const auto flag = request.headers.find("x-audiocpp-cooperative-cancel");
++    const auto id = request.headers.find("x-audiocpp-request-id");
++    const auto key = request.headers.find("x-audiocpp-cancel-key");
++    const bool any_header = flag != request.headers.end() ||
++                            id != request.headers.end() || key != request.headers.end();
++    if (capabilities) {
++        int status = 200;
++        try {
++            if (request.method != "POST" || request.body.size() > 4096) status = 400;
++            else {
++                const auto model = engine::io::json::require_string(
++                    engine::io::json::parse(request.body), "model");
++                if (model.empty() || model.size() > 128) status = 400;
++            }
++        } catch (const std::exception &) { status = 400; }
++        result.response = speech_control_response(status, "");
++        if (status == 200)
++            result.response->body = "{\"native_protocol\":\"lease-v1\",\"cancel_ack\":\"requested\",\"max_run_ms\":60000,\"max_entries\":128}";
++        return result;  // Metadata only: no reservation, model load or admission.
++    }
++    if (!reserve && !cancel && !speech) return result;
++    if (!reserve && !cancel && !any_header) return result;  // Existing default.
++    const auto reject = [&](int status) {
++        result.response = speech_control_response(status, "");
++    };
++    if (request.method != "POST" || flag == request.headers.end() ||
++        (flag->second != "true" && flag->second != "1") ||
++        id == request.headers.end() || key == request.headers.end() ||
++        !lower_hex(id->second, 32) || !lower_hex(key->second, 64)) {
++        reject(400); return result;
++    }
++    if ((reserve || cancel) && request.body.size() > 4096) {
++        reject(413); return result;
++    }
++    std::string model;
++    try {
++        model = engine::io::json::require_string(engine::io::json::parse(request.body), "model");
++        if (model.empty() || model.size() > 128) {
++            reject(400); return result;
++        }
++    } catch (const std::exception &) {
++        reject(400); return result;
++    }
++    if (reserve) {
++        result.response = speech_control_response(
++            registry.reserve(id->second, key->second, model), "reserved");
++    } else if (cancel) {
++        const int status = registry.cancel(id->second, key->second, model);
++        result.response = speech_control_response(
++            status, status == 200 ? "finished" : "requested");
++    } else {
++        auto begun = registry.begin(id->second, key->second, model);
++        if (!begun.lease) reject(begun.status);
++        else {
++            result.lease = std::move(begun.lease);
++            request.cancellation_requested = result.lease->check();
++        }
++    }
++    return result;
++}
++
++}  // namespace minitts::server
+--- /dev/null
++++ b/include/engine/framework/runtime/cancellation.h
+@@ -0,0 +1,23 @@
++#pragma once
++
++#include <functional>
++#include <stdexcept>
++
++namespace engine::runtime {
++
++// A short, nonblocking probe. This callback is valid only during the owning
++// request's lifetime; never retain it in a model or use it on a detached thread.
++using CancellationCheck = std::function<bool()>;
++
++class RequestCancelledError final : public std::runtime_error {
++public:
++    RequestCancelledError() : std::runtime_error("request cancelled") {}
++};
++
++inline void check_request_not_cancelled(const CancellationCheck & cancelled) {
++    if (cancelled && cancelled()) {
++        throw RequestCancelledError();
++    }
++}
++
++}  // namespace engine::runtime
+--- a/include/engine/framework/runtime/session.h
++++ b/include/engine/framework/runtime/session.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "engine/framework/core/backend.h"
++#include "engine/framework/runtime/cancellation.h"
+ #include "engine/framework/debug/trace.h"
+ #include "engine/framework/io/json.h"
+ 
+@@ -173,6 +174,9 @@
+     /// reading either cannot silently see the other half-formed. The `*_list`
+     /// option types the spec schema already declares are carried here.
+     std::unordered_map<std::string, std::vector<std::string>> option_arrays;
++    // Optional, nonblocking request-lifetime check. Only the Ming TTS
++    // speech route opts in; other models retain their previous behavior.
++    CancellationCheck cancellation_requested;
+ };
+ 
+ struct AudioPreparationContract {
+--- a/include/engine/models/ming3_tts/generator.h
++++ b/include/engine/models/ming3_tts/generator.h
+@@ -4,6 +4,7 @@
+ #include "engine/framework/core/attention_fallback.h"
+ #include "engine/framework/core/execution_context.h"
+ #include "engine/models/ming3_tts/assets.h"
++#include "engine/framework/runtime/cancellation.h"
+ #include "engine/models/ming3_tts/prompt.h"
+ 
+ #include <memory>
+@@ -30,7 +31,8 @@
+         bool zero_speaker = false);
+ 
+     std::vector<float> generate(const std::vector<float> & embeddings, const MingGenerationOptions & options,
+-        uint64_t & random_offset, const std::vector<float> & initial_history = {});
++        uint64_t & random_offset, const std::vector<float> & initial_history = {},
++        const runtime::CancellationCheck & cancelled = {});
+ 
+ private:
+     struct Impl;
+--- a/src/models/ming3_tts/generator.cpp
++++ b/src/models/ming3_tts/generator.cpp
+@@ -195,10 +195,12 @@
+     }
+ 
+     std::vector<float> generate(const std::vector<float> & embeddings, const MingGenerationOptions & options,
+-        uint64_t & offset, const std::vector<float> & initial_history) {
++        uint64_t & offset, const std::vector<float> & initial_history,
++        const runtime::CancellationCheck & cancelled) {
+         if (embeddings.empty() || embeddings.size() % hidden_ != 0 || options.max_tokens <= 0) {
+             throw std::runtime_error("Ming generation requires complete prompt embeddings and positive max_tokens");
+         }
++        runtime::check_request_not_cancelled(cancelled);
+         const int64_t prompt_steps = embeddings.size() / hidden_;
+         const int64_t budget = std::min(options.max_tokens, int64_t{512} - prompt_steps);
+         if (budget <= 0) throw std::runtime_error("Ming prompt exhausts the 512-position context; reduce text_chunk_size or the reference length");
+@@ -210,6 +212,7 @@
+         modules::CausalDecoderStepResult state{prefill.logits, prefill.hidden};
+         std::vector<float> latents;
+         for (int64_t step = 0; step < budget; ++step) {
++            runtime::check_request_not_cancelled(cancelled);
+             const auto noise = sampling::generate_torch_cuda_tensor_iterator_randn(latent_dim_, options.seed, offset,
+                 policy, sampling::TorchRandnPrecision::BFloat16);
+             offset += sampling::torch_cuda_tensor_iterator_offset_blocks(latent_dim_, policy);
+@@ -217,6 +220,8 @@
+                 policy, sampling::TorchRandnPrecision::BFloat16);
+             offset += sampling::torch_cuda_tensor_iterator_offset_blocks(10 * latent_dim_, policy);
+             auto patch = flow_.sample(state.hidden, history, noise, sde_noise, options.cfg, options.sigma, options.temperature);
++            // This checkpoint cannot preempt an already-running Vulkan call.
++            runtime::check_request_not_cancelled(cancelled);
+             latents.insert(latents.end(), patch.begin(), patch.end());
+             core::round_f32_to_bf16_in_place(state.logits);
+             std::vector<float> stop_probability{1.0f / (1.0f + std::exp(state.logits.at(0) - state.logits.at(1)))};
+@@ -251,8 +256,9 @@
+     return impl_->prepare_inputs(prompt, speakers, prompt_latents, zero_speaker);
+ }
+ std::vector<float> MingGenerator::generate(const std::vector<float> & embeddings, const MingGenerationOptions & options,
+-    uint64_t & random_offset, const std::vector<float> & initial_history) {
+-    return impl_->generate(embeddings, options, random_offset, initial_history);
++    uint64_t & random_offset, const std::vector<float> & initial_history,
++    const runtime::CancellationCheck & cancelled) {
++    return impl_->generate(embeddings, options, random_offset, initial_history, cancelled);
+ }
+ 
+ }  // namespace engine::models::ming3_tts
+--- a/src/models/ming3_tts/session.cpp
++++ b/src/models/ming3_tts/session.cpp
+@@ -81,6 +81,7 @@
+     void prepare(const runtime::SessionPreparationRequest &) override { mark_prepared(); }
+ 
+     runtime::TaskResult run(const runtime::TaskRequest & request) override {
++        runtime::check_request_not_cancelled(request.cancellation_requested);
+         require_prepared("Ming TTS run");
+         runtime::validate_spec_backed_request_options(request.options, request.option_arrays, *contract_, "Ming TTS");
+         if (!request.text_input || request.text_input->text.empty()) throw runtime::InvalidRequestError("Ming TTS requires text input");
+@@ -167,12 +168,16 @@
+         std::vector<float> history;
+         if (!reference_latents.empty()) history.assign(reference_latents.end() - latent_dim, reference_latents.end());
+         for (const auto & chunk : chunks) {
++            runtime::check_request_not_cancelled(request.cancellation_requested);
+             debug::trace_log_scalar("ming3_tts.text.chunk", io::json::stringify_string(chunk));
+             const auto prompt = prompts_.build(chunk, prompt_options, speakers.size(), reference_text,
+                 reference_latents.size() / latent_dim);
+             const auto embeddings = generator_.prepare_inputs(prompt, speakers, reference_latents, zero_speaker);
+-            const auto latent = generator_.generate(embeddings, sampling, random_offset, history);
++            const auto latent = generator_.generate(
++                embeddings, sampling, random_offset, history, request.cancellation_requested);
++            runtime::check_request_not_cancelled(request.cancellation_requested);
+             auto audio = decoder_.decode(latent);
++            runtime::check_request_not_cancelled(request.cancellation_requested);
+             const size_t frame = static_cast<size_t>(sample_rate_ / 10);
+             const size_t frames = audio.size() / frame;
+             size_t last = frames;
+@@ -201,6 +206,7 @@
+                 history.assign(reference_latents.end() - latent_dim, reference_latents.end());
+             }
+         }
++        runtime::check_request_not_cancelled(request.cancellation_requested);
+         if (waveform.empty()) throw runtime::InvalidRequestError("Ming generated no audio; check the text and max_tokens");
+         runtime::TaskResult result;
+         result.audio_output = runtime::AudioBuffer{sample_rate_, 1, std::move(waveform)};

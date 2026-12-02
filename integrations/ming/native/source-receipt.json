@@ -1,0 +1,84 @@
+{
+  "schema": "ming-native-source-custody-v1",
+  "accepted_candidate_commit": "2829eebecc6b61e132ce4f5bec79bfdccab02c7d",
+  "upstream_commit": "082177ecac45f1965929ded33cd81a85c13542f1",
+  "patch_sha256": "a1fb3f9fb18af58e70ee35258c671eeecd1de8c929d08ee9619f9cade8524bb7",
+  "fake_test_sha256": "e8d447cd3bef145a8d486af1b9348ee35a517c578391666ca3137a0d8d55d17b",
+  "upstream_license": {
+    "file": "LICENSE.audio-cpp",
+    "sha256": "8f0b762d062e1ec79a3e73189b29474051c0e957973f43146aefeb03f2e11581",
+    "spdx": "Apache-2.0",
+    "notice": "Copyright 2026 ShugoAI LLC",
+    "root_NOTICE_present": false
+  },
+  "patched_file_sha256": {
+    "app/server/busy_guard.h": "4e305e16b5310c98c72b940d3df4bf4e77206e57aba4a05f37ba1d6eb9c2e76c",
+    "app/server/http.cpp": "b6d4c7b34534d5cad65c32f986e2e30697853be82fcfa8b60194b31a909badbb",
+    "app/server/http.h": "81998161b974673d04fbbd0b6335238bb96139c2cdb1624dd3fe8bf9264f5b47",
+    "app/server/model_slots.h": "d825e5f7831f49b1500e821f076ac442f8562674e1822c3cac33250fbcc64064",
+    "app/server/parallel_http.cpp": "c4ed94d3d9c32da2afe90527ed2b2ce4c9b1e41bc91cb9719b76adbd85922405",
+    "app/server/parallel_runtime.cpp": "7f4b43bc2e39ee051e3505e2cad3f961237b2237bff0e4eee2da3cbe4bcfa240",
+    "app/server/parallel_runtime.h": "e3372ae6ae1bfe613f324c6c500a567460f00d19df6531fc3472b0fe71d50ff1",
+    "app/server/request_dispatch.h": "a54c1000245526f4cea1f5abc83b303d7b2e059fcc942ea0bc359370e9dfa04d",
+    "app/server/runtime.cpp": "f23412e651589fb687fcabcbb5ecff65eb79281a6985f7928aebd39717155c05",
+    "app/server/runtime.h": "dac7478be12e3b423485586410ea69b2dfede06d37d90f0d3c6d8091d4153419",
+    "app/server/speech_cancellation.h": "6a47612fac2f4ed2c8f18d5e399260265197f358c4892e488cf757d8841d2c4d",
+    "include/engine/framework/runtime/cancellation.h": "0e49f39fcf8f5ad9360577fa8b8d90fe38c4eb92cfc0cfde4c3ec6d376c86ecc",
+    "include/engine/framework/runtime/session.h": "2f6d5039ee71d985cd947eb5c2989f6b5b9a1967c284315bc019f9d98b4cb7c8",
+    "include/engine/models/ming3_tts/generator.h": "c82b9b94735e459c750d816c562a61c316dd77df563f89a60144ab5e3471e2a6",
+    "src/models/ming3_tts/generator.cpp": "6a3bdf7c69546eb225a827584bbada827096705d9694f226c8dc8a0a5c5c36d6",
+    "src/models/ming3_tts/session.cpp": "8c8120150582c03c0415ceca7212002f426c0d04abf6e7f7a5e432a57b067113"
+  },
+  "retained_offline_verification": {
+    "observed_utc": "2026-12-02T20:21:28.611957+00:00",
+    "receipt_sha256": "28a84d8bc685c743dceb1a06c51e8180a705352612b9b207e4f49c203295b99f",
+    "variants": [
+      {
+        "variant": "legacy",
+        "compile_exit": 0,
+        "run_exit": 0,
+        "passed_groups": 14
+      },
+      {
+        "variant": "parallel",
+        "compile_exit": 0,
+        "run_exit": 0,
+        "passed_groups": 14
+      }
+    ],
+    "coverage": "14 groups in each of two HTTP implementations; overlapping groups are not28distinct behaviors",
+    "source_syntax_translation_units": [
+      "app/server/http.cpp",
+      "app/server/parallel_http.cpp",
+      "app/server/runtime.cpp",
+      "app/server/parallel_runtime.cpp",
+      "src/models/ming3_tts/generator.cpp",
+      "src/models/ming3_tts/session.cpp"
+    ],
+    "dirty_half_close_WIP_imported": false
+  },
+  "retained_cpu_build": {
+    "finished_utc": "2026-12-02T21:12:56Z",
+    "build_exit": 0,
+    "elapsed_seconds": 135.362,
+    "maximum_child_rss_kib": 908740,
+    "minimum_root_available_bytes": 37474304000,
+    "server_sha256": "cc282eb6f8920f90499787c3470aa1528b560432e3357bd996f5faf27582f11f",
+    "model_bytes": 1742280896,
+    "model_sha256": "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1",
+    "model_included": false,
+    "build_backends": [
+      "cpu"
+    ],
+    "source_files_independently_verified": 16,
+    "independent_verified_utc": "2026-12-02T21:43:37Z",
+    "independent_receipt_sha256": "95cada901262b316c81235776bd4eea5428b1ce32489d022ca2d38317e26cb7d",
+    "original_receipt_sha256": {
+      "configure.json": "e0bf553f7f9be53ad8f43a96b4f0268efe34ddd1354e62f9692ed0be9d7f29f4",
+      "model-provenance.json": "a7e1d0aad0ed3fbe569df58cb6bfc5b5017ff964c082fc19215dc91ddb268e13",
+      "build-result.json": "393a67a97085354ab1c48d10528369a2d57017173d2767d4d221e8fe46ac17fd",
+      "binary-verification.json": "2deec2faef5024e083c657085c3f94d8af72e8f75ef8446f6b39ac21d7bd59c9",
+      "root-independent-verification.json": "95cada901262b316c81235776bd4eea5428b1ce32489d022ca2d38317e26cb7d"
+    }
+  }
+}

@@ -51,6 +51,14 @@ def bounded_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
     return value
 
 
+def loopback_api_url(value: str, name: str) -> str:
+    """Direct-local mode cannot use DNS or a remote dependency."""
+    value = local_url(value, name)
+    if not ipaddress.ip_address(urlsplit(value).hostname).is_loopback:
+        raise ValueError(f"{name} must use a literal loopback address in direct-local mode")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     llm_url: str
@@ -67,6 +75,8 @@ class Settings:
     llm_429_cooldown_seconds: int
     llm_busy_wait_seconds: int
     llm_turn_timeout_seconds: int
+    ming_phrase_streaming: bool = False
+    llm_direct_local: bool = False
 
     @classmethod
     def from_env(cls):
@@ -75,7 +85,14 @@ class Settings:
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
         llm, stt, hub = (url.removesuffix("/v1") + "/v1" for url in (llm, stt, hub))
         model = model_slug(os.getenv("LITELLM_MODEL", "flash-lite"))
-        key = os.getenv("LITELLM_API_KEY", "").strip()
+        direct_local = flag("LLM_DIRECT_LOCAL", False)
+        if direct_local:
+            for value, name in ((llm, "LITELLM_BASE_URL"), (stt, "STT_BASE_URL"),
+                                (hub, "TTS_HUB_BASE_URL")):
+                loopback_api_url(value, name)
+        # A documented SDK sentinel, not a credential. Authentication of a
+        # different local service must be configured and verified separately.
+        key = os.getenv("LITELLM_API_KEY", "local-no-auth" if direct_local else "").strip()
         if not key:
             raise ValueError("LITELLM_API_KEY must be supplied locally (never committed); authentication mode requires verification")
         stt_model = os.getenv("STT_MODEL", "nemotron-asr").strip()
@@ -85,6 +102,11 @@ class Settings:
         tts_instructions = os.getenv("TTS_INSTRUCTIONS", "").strip()
         if tts_model == "qwen3-vd" and not tts_instructions:
             raise ValueError("VoiceDesign TTS requires nonempty TTS_INSTRUCTIONS")
+        ming_phrase_streaming = flag("MING_PHRASE_STREAMING", False)
+        if ming_phrase_streaming and tts_model != "ming3-tts":
+            raise ValueError("MING_PHRASE_STREAMING requires TTS_MODEL=ming3-tts")
+        if flag("PIPECAT_MING_LIVE", False) and not (ming_phrase_streaming and direct_local):
+            raise ValueError("Ming live requires phrase streaming and direct-local mode")
         context_tokens = bounded_int("LLM_CONTEXT_TOKENS", 8192, minimum=2048, maximum=8192)
         reply_tokens = bounded_int("LLM_MAX_REPLY_TOKENS", 512, minimum=32, maximum=512)
         cooldown = bounded_int("LLM_429_COOLDOWN_SECONDS", 60, minimum=30, maximum=300)
@@ -99,6 +121,7 @@ class Settings:
             os.getenv("TTS_VOICE", "").strip(),
             tts_instructions,
             context_tokens, reply_tokens, cooldown, busy_wait, turn_timeout,
+            ming_phrase_streaming, direct_local,
         )
 
 
