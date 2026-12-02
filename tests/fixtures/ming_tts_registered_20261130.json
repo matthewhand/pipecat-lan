@@ -1,0 +1,12 @@
+{
+  "source": "sanitized read-only Ubuntu-Max native hub registration, 2026-11-30",
+  "name": "ming3-tts",
+  "modelId": "ming3_tts",
+  "model_basename": "ming-3.0-tts-0.5b-q8_0.gguf",
+  "model_size_bytes": 1742280896,
+  "backend": "vulkan",
+  "device": 1,
+  "task": "tts",
+  "mode": "offline",
+  "acceptance": "metadata only; no model inference or actual audio response tested"
+}

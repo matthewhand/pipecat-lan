@@ -1,0 +1,63 @@
+{
+  "milestone": "Ming TTS Phase 1 — isolated Pipecat source-only canary",
+  "status": "OFFLINE_FIXTURES_PASS_NOT_DEPLOYED",
+  "verified_at_utc": "2026-11-29T21:05:28+00:00",
+  "host": "ubuntu-max",
+  "private_repository": "matthewhand/pipecat-lan-private",
+  "verified_remote_main": "9f715914dcdb2fabb879e0d1534886aa731643fe",
+  "test_environment": "Existing Pipecat Python 3.12 virtual environment; no dependency installation",
+  "tested_source": "Temporary isolated Git checkout at the verified current private main",
+  "tests": [
+    {
+      "command": "python -m pytest -q --disable-warnings --tb=short -p no:cacheprovider tests/test_tts_contract.py tests/test_ming_tts_canary.py tests/test_deploy_config.py",
+      "result": "41 passed, 2 warnings",
+      "scope": "synthetic only"
+    },
+    {
+      "command": "python -m pytest -q --disable-warnings --tb=short -p no:cacheprovider tests",
+      "result": "315 passed, 2 warnings",
+      "scope": "offline fixture suite"
+    }
+  ],
+  "compose_config": {
+    "checks_passed": 8,
+    "checks_failed": 0,
+    "missing_canary_credential": "configuration refuses to render",
+    "service": "pipecat-ming-tts-candidate",
+    "profile": "manual-ming-tts-candidate",
+    "loopback_port": 18126,
+    "model_alias": "ming3-tts",
+    "native_hub_port": 18083
+  },
+  "native_model_custody": {
+    "verified_source": "saved native hub instance metadata and filesystem stat, not a model load",
+    "family": "ming3_tts",
+    "backend": "vulkan",
+    "gguf_size_bytes": 1742280896,
+    "on_device_audio_test": "not performed"
+  },
+  "source_sha256": {
+    "compose.ming-tts.candidate.yaml": "84fad59b5b5ecaeb7073dbf924ec39f2cb0745b939037a23f173e98bc7d14f58",
+    "docs/MING_TTS_CANARY_20261130.md": "eb50242c4a04abefb3a3872ccac584ce3ebd8cd4a6b35c5628720f7144a9638d",
+    "tests/fixtures/ming_tts_registered_20261130.json": "30d5b01a6b41d6e15bf94275b6a457b32e912841cadf046df82937d8b9481a42",
+    "tests/test_ming_tts_canary.py": "3d7c86f81a264d408c118d12f993af4d91322f6e7951cfa96ea9a11966439a26"
+  },
+  "limitations": [
+    "No model inference, client or speech output tested",
+    "Cancellation fixture checks client HTTP closure, not native engine cancellation",
+    "Existing Pipecat TTS adapter buffers full WAV before playback",
+    "LiteLLM local group may have paid or external fallback; authorization and route verification required",
+    "Temporary source worktree and canonical checkout are not deployment targets"
+  ],
+  "operations_excluded": [
+    "model calls",
+    "client calls",
+    "installations",
+    "downloads",
+    "service starts/stops",
+    "deployment",
+    "merge",
+    "public visibility changes",
+    "credentials"
+  ]
+}
