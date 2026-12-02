@@ -255,18 +255,20 @@ class ClientToolBridge:
                             raise
                     finally:
                         self._dispatches.pop(call_id)
-                    result = await fut
+                    # The bridge owns this future. A cancelled handler must race
+                    # teardown on the same state during dispatch and result wait.
+                    result = await asyncio.shield(fut)
             except asyncio.CancelledError:
-                # Teardown owns notification once it has taken the pending calls.
-                if self._closed_reason is None and fut.cancelled():
+                # Settle first and retain the ID until notification finishes.
+                # A client result or teardown may already have settled the call.
+                if fut.cancel():
                     await self._notify_cancel(call_id)
                 raise
             except TimeoutError:
                 logger.warning("client_tool timeout name={} seconds={}",
                                params.function_name, self._timeout_s)
                 result = {"ok": False, "error": self._closed_reason or "client tool timed out"}
-                if self._closed_reason is None:
-                    fut.cancel()
+                if fut.cancel():
                     await self._notify_cancel(call_id)
             except Exception:
                 logger.warning("client_tool send failed name={}", params.function_name)

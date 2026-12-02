@@ -230,6 +230,105 @@ async def test_bridge_cancellation_notifies_client_and_clears_pending():
     assert sent[-1]["data"] == {"tool_call_id": "call-1"}
 
 
+@pytest.mark.parametrize("resolved", [False, True])
+@run_async
+async def test_cancel_during_dispatch_respects_received_result(resolved):
+    started = asyncio.Event()
+    sent = []
+    tasks_before = asyncio.all_tasks()
+
+    async def send(message):
+        sent.append(message["type"])
+        if message["type"] == "llm-function-call":
+            started.set()
+            await asyncio.Future()
+
+    bridge = ct.ClientToolBridge(send, timeout_s=5)
+    params = FakeParams()
+    handler = asyncio.create_task(bridge.handle(params))
+    await asyncio.wait_for(started.wait(), 2)
+    if resolved:
+        assert bridge.resolve(params.tool_call_id, "received")
+    handler.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await handler
+
+    assert sent == (["llm-function-call"] if resolved else
+                    ["llm-function-call", "llm-function-call-cancel"])
+    assert params.results == []
+    assert bridge.pending == 0
+    assert not bridge.resolve(params.tool_call_id, "late")
+    assert asyncio.all_tasks() == tasks_before
+
+
+@pytest.mark.parametrize("teardown_first", [False, True])
+@run_async
+async def test_handler_cancellation_overlapping_teardown_has_one_owner(teardown_first):
+    started, notifying, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    tasks_before = asyncio.all_tasks()
+    sent = []
+
+    async def send(message):
+        sent.append(message["type"])
+        if message["type"] == "llm-function-call":
+            started.set()
+            await asyncio.Future()
+        else:
+            notifying.set()
+            await release.wait()
+
+    bridge = ct.ClientToolBridge(send, timeout_s=5)
+    params = FakeParams()
+    handler = asyncio.create_task(bridge.handle(params))
+    await asyncio.wait_for(started.wait(), 2)
+    handler.cancel()
+    if teardown_first:
+        # Claim pending calls before the cancelled dispatch yields to the handler.
+        shutdown = asyncio.create_task(bridge.cancel_all())
+    try:
+        await asyncio.wait_for(notifying.wait(), 2)
+        if not teardown_first:
+            duplicate = FakeParams(call_id=params.tool_call_id)
+            await bridge.handle(duplicate)
+            assert duplicate.results == [{"ok": False, "error": "duplicate client tool call"}]
+            await bridge.cancel_all()
+        assert not bridge.resolve(params.tool_call_id, "late")
+    finally:
+        release.set()
+        if teardown_first:
+            await shutdown
+        with pytest.raises(asyncio.CancelledError):
+            await handler
+
+    assert sent == ["llm-function-call", "llm-function-call-cancel"]
+    assert params.results == []
+    assert bridge.pending == 0
+    assert asyncio.all_tasks() == tasks_before
+
+
+@run_async
+async def test_teardown_claims_result_wait_immediately_after_handler_cancel():
+    sent, dispatched = [], asyncio.Event()
+
+    async def send(message):
+        sent.append(message["type"])
+        if message["type"] == "llm-function-call":
+            asyncio.get_running_loop().call_soon(dispatched.set)
+
+    bridge = ct.ClientToolBridge(send, timeout_s=5)
+    params = FakeParams()
+    handler = asyncio.create_task(bridge.handle(params))
+    await asyncio.wait_for(dispatched.wait(), 2)
+    handler.cancel()
+    await bridge.cancel_all()
+    with pytest.raises(asyncio.CancelledError):
+        await handler
+
+    assert sent == ["llm-function-call", "llm-function-call-cancel"]
+    assert params.results == []
+    assert bridge.pending == 0
+
+
 def test_bridge_rejects_non_utf8_result():
     assert ct._cap_result({"bad": "\ud800"}) == {
         "ok": False, "error": "unserializable client tool result",
