@@ -1,0 +1,29 @@
+# Source-only opt-in experiment; NOT part of the running Pipecat deployment.
+# Never use docker compose up without a separately authorised, bounded test.
+services:
+  pipecat-ming-tts-candidate:
+    profiles: ["manual-ming-tts-candidate"]
+    image: pipecat-lan:consolidated-20261128
+    pull_policy: never
+    network_mode: host
+    init: true
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["-t", "webrtc", "--host", "127.0.0.1", "--port", "18126"]
+    environment:
+      PIPECAT_HOST: "127.0.0.1"
+      PIPECAT_PORT: "18126"
+      LITELLM_BASE_URL: "http://127.0.0.1:8000/v1"
+      LITELLM_MODEL: "local"
+      LITELLM_API_KEY: "${PIPECAT_MING_CANARY_LLM_API_KEY:?separate-owner-approval-required}"
+      LLM_CONTEXT_TOKENS: "4096"
+      STT_BASE_URL: "http://127.0.0.1:18083/v1"
+      STT_MODEL: "nemotron-asr"
+      TTS_HUB_BASE_URL: "http://127.0.0.1:18083/v1"
+      TTS_MODEL: "ming3-tts"
+      TTS_VOICE: ""
+      TTS_INSTRUCTIONS: ""
