@@ -2,6 +2,8 @@
 
 Pipecat 1.14.0 serves the SmallWebRTC browser UI. The Ubuntu-Max Compose profile is intended for a trusted LAN only; it does not provide authentication. Source defaults do not establish what is currently deployed.
 
+[PR #44](https://github.com/matthewhand/pipecat-lan-private/pull/44) records 312 passing offline tests on the merged source. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used commit `0db1c2b` from PR #40. The physical microphone canary and LAN binding or cutover remain with the owner in [#23](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7244020445). The [Ming TTS canary in #43](https://github.com/matthewhand/pipecat-lan-private/pull/43) is a separate, unmerged candidate.
+
 ## Browser preview
 
 ![Pipecat Playground starts disconnected, initializes browser audio, reaches Ready over SmallWebRTC, then disconnects](docs/media/playground-session.gif)
@@ -10,28 +12,37 @@ Captured from the running `/client/` app in Firefox on loopback with a fake micr
 
 ## Data path
 
-Browser <-> SmallWebRTC Pipecat (`-t webrtc`, :8186)
-Thin client (Pi) <-> raw-PCM WebSocket Pipecat (`-t websocket`, e.g. :8187; see below)
- -> local audio.cpp-hub Nemotron ASR :18083 (/v1/audio/transcriptions)
- -> local LiteLLM :8000 (/v1/chat/completions, `flash-lite` by default)
- -> local audio.cpp-hub Qwen3 :18081 (/v1/audio/speech; WAV adapter)
- -> Browser.
+```text
+Browser (SmallWebRTC, port 8186) or thin client (raw-PCM WebSocket, separate port)
+  → Nemotron ASR on audio.cpp-hub (port 18083, /v1/audio/transcriptions)
+  → LiteLLM (port 8000, /v1/chat/completions, flash-lite in the Ubuntu-Max profile)
+  → Qwen3 TTS on audio.cpp-hub (port 18081, /v1/audio/speech)
+  → reply audio to the connected client
+```
 
 ## Host-only development setup
 
-python3.12 -m virtualenv .venv  # python3-venv is not installed on Ubuntu-Max
-.venv/bin/python -m pip install -r requirements.lock.txt
-cp .env.example .env
-chmod 600 .env
-# LITELLM_MODEL=flash-lite by default; use only an approved routing group.
-# A locally addressed gateway may still route speech to cloud providers.
-.venv/bin/python p0_preflight.py  # GET-only route inventory; warns on unverified billing
-.venv/bin/python doctor.py  # GET only, no inference
-.venv/bin/pytest -q
+From a fresh checkout, create a Python 3.12 environment and run the offline tests. On a host without the standard `venv` module, use `python3.12 -m virtualenv .venv` if virtualenv is installed.
 
-# For a deliberately gated loopback experiment, not a service installation:
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.lock.txt
+.venv/bin/python -m pytest -q tests
+```
+
+To configure a host experiment, create a private `.env` only if needed. The example uses `LITELLM_MODEL=flash-lite`. A gateway on the LAN can route recognized speech to paid cloud providers. Confirm the selected route before a voice session.
+
+```sh
+[ -e .env ] || (umask 077; set -C; cat .env.example > .env)
+.venv/bin/python p0_preflight.py  # GET-only route inventory
+.venv/bin/python doctor.py        # GET-only dependency probes
+```
+
+For an approved loopback experiment, start the browser UI at `http://127.0.0.1:8186/client/`.
+
+```sh
 .venv/bin/python bot.py -t webrtc --host 127.0.0.1 --port 8186
-# Expected built-in browser UI: http://127.0.0.1:8186/client/
+```
 
 LAN web/mic access requires separate secure HTTPS termination, identity controls
 and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gates.
@@ -279,8 +290,7 @@ Server → client events, sent unprompted:
 
 ### Reference client
 
-`clients/raw_ws_client.py` needs only Python 3.9+ and `websockets`
-(`sudo apt install python3-websockets` on Pi OS):
+`clients/raw_ws_client.py` requires Python 3.9+ and `websockets>=10.0`. On Raspberry Pi OS Bookworm, `sudo apt install python3-websockets` provides version 10.4. Bullseye packages version 8.1. On Bullseye, install `'websockets>=10.0'` in a Python 3.9+ virtual environment and run the client with that environment’s Python.
 
 ```sh
 # Pi: LifeCam mic -> pipecat-lan -> BTS-06 over BlueALSA, reconnecting forever
