@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Pipecat LAN · Voice session</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="voice.css">
+  <script src="voice.js" defer></script>
+</head>
+<body>
+  <main aria-labelledby="title">
+    <header><p class="product">Pipecat LAN</p><h1 id="title">Voice session</h1></header>
+    <p class="intro">Connect your microphone to speak with the voice assistant.</p>
+    <div class="session">
+      <p id="status" role="status" aria-live="polite">Disconnected</p>
+      <button id="connect" type="button">Connect</button>
+    </div>
+    <audio id="reply" autoplay></audio>
+    <button id="play" type="button" hidden>Play reply audio</button>
+  </main>
+</body>
+</html>

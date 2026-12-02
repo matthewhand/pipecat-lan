@@ -1,0 +1,12 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 1.25rem; color: #eef5f4; background: #111a1b; }
+main { width: min(100%, 32rem); padding: clamp(1.5rem, 5vw, 3rem); border: 1px solid #425452; border-radius: 1.25rem; background: #192526; }
+.product { color: #a9d7cd; font-weight: 650; margin: 0 0 .5rem; }
+h1 { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.1; margin: 0; }
+.intro { color: #d1dfdd; line-height: 1.55; margin: 1rem 0 2rem; }
+.session { border-top: 1px solid #425452; }
+#status { min-height: 1.5em; line-height: 1.5; }
+button { width: 100%; min-height: 3.25rem; padding: .7rem 1rem; border: 0; border-radius: .6rem; color: #102322; background: #a3ecda; font: inherit; font-weight: 700; cursor: pointer; }
+button:focus-visible { outline: .2rem solid white; outline-offset: .25rem; }
+#play { margin-top: .8rem; color: #eef5f4; background: #354a4a; }
