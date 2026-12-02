@@ -134,7 +134,10 @@ async def bot(runner_args: RunnerArguments):
     await runner.run()
 
 if __name__ == "__main__":
+    from pathlib import Path
+    from fastapi.staticfiles import StaticFiles
     from pipecat.runner.run import app, main
     from readiness import install_readiness
     install_readiness(app)
+    app.mount("/local", StaticFiles(directory=Path(__file__).parent / "clients" / "local", html=True), name="local-voice")
     main()

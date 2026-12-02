@@ -1,0 +1,43 @@
+"""Offline contracts for the local browser entry point and its asset lifecycle."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_runner_mounts_local_voice_assets():
+    # Run the actual entry point with the listen step replaced by ASGI requests.
+    probe = """
+import runpy
+from fastapi.testclient import TestClient
+from pipecat.runner import run
+
+def check_routes():
+    with TestClient(run.app) as client:
+        page = client.get('/local/')
+        assert page.status_code == 200
+        assert 'id="connect"' in page.text
+        for asset, media_type in [('voice.js', 'javascript'), ('voice.css', 'text/css')]:
+            assert asset in page.text
+            response = client.get('/local/' + asset)
+            assert response.status_code == 200
+            assert media_type in response.headers['content-type']
+        assert client.get('/local/bot.py').status_code == 404
+
+run.main = check_routes
+runpy.run_path('bot.py', run_name='__main__')
+"""
+    subprocess.run([sys.executable, "-c", probe], cwd=ROOT, check=True, timeout=30)
+    assert "COPY clients/local/ ./clients/local/" in (ROOT / "Dockerfile").read_text()
+
+
+def test_browser_cancellation_and_playback_contracts():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("JavaScript lifecycle fixtures require Node.js")
+    subprocess.run([node, "--test", "tests/local_voice_client.cjs"], cwd=ROOT,
+                   check=True, timeout=15)

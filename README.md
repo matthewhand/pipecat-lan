@@ -1,14 +1,16 @@
-# Pipecat LAN voice prototype (isolated staging)
+# Pipecat LAN voice service
 
-Pipecat 1.14.0 serves the SmallWebRTC browser UI. The Ubuntu-Max Compose profile is intended for a trusted LAN only; it does not provide authentication. Source defaults do not establish what is currently deployed.
+Talk to a voice assistant from a browser over WebRTC or from a thin client over a raw PCM WebSocket. Pipecat connects speech recognition, a configurable LLM gateway and speech synthesis. The local browser page serves its own interface and requests microphone access when you select **Connect**.
 
-[PR #44](https://github.com/matthewhand/pipecat-lan-private/pull/44) records 312 passing offline tests on the merged source. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used commit `0db1c2b` from PR #40. The physical microphone canary and LAN binding or cutover remain with the owner in [#23](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7244020445). The optional [Ming speech synthesis profile](docs/MING_TTS_CANARY_20261130.md) has offline fixture coverage. Live synthesis and interruption still require a separate canary.
+The Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan-private/issues/23) remains open. The optional [Ming speech synthesis profile](docs/MING_TTS_CANARY_20261130.md) has separate offline coverage.
 
 ## Browser preview
 
-![Pipecat Playground starts disconnected, initializes browser audio, reaches Ready over SmallWebRTC, then disconnects](docs/media/playground-session.gif)
+![Pipecat LAN local voice page showing Ready to talk and a Disconnect button](docs/media/local-voice-ready.png)
 
-Captured from the running `/client/` app in Firefox on loopback with a fake microphone. This shows WebRTC connection and teardown, not a spoken turn or a physical microphone test.
+Chromium reached **Ready to talk** on `/local/` using a fake microphone and an isolated loopback session. The browser exchanged audio packets in both directions. Physical microphone, speaker and spoken-reply acceptance remain open.
+
+[Earlier Firefox recording of the upstream Playground connecting and disconnecting](docs/media/playground-session.gif). The Playground is available separately at `/client/`.
 
 ## Data path
 
@@ -52,13 +54,13 @@ For a voice session, set `LITELLM_API_KEY` in `.env` to an approved gateway clie
 
 An existing Faster-Whisper setup can keep `STT_MODEL=whisper-1` and set `STT_BASE_URL` to its own API root.
 
-For an approved local session, use a spare loopback port. Open `http://127.0.0.1:18186/client/` in a browser on the same host, select **Connect**, and allow microphone access. Stop the development runner with Ctrl+C.
+For an approved local session, use a spare loopback port. Open [the local voice page](http://127.0.0.1:18186/local/) in a browser on the same host. It loads its assets from this runner and requests audio only after **Connect**. Allow microphone access, wait for **Ready to talk**, then speak. If the browser pauses reply audio, choose **Play reply audio**. **Disconnect** releases the microphone. The upstream Playground remains available at `/client/`. Stop the development runner with Ctrl+C.
 
 ```sh
 .venv/bin/python bot.py -t webrtc --host 127.0.0.1 --port 18186
 ```
 
-The Ubuntu-Max Compose service has its own bind address and port. LAN browser microphone access requires a secure browser origin, an access policy and working WebRTC connectivity. Physical microphone and speaker acceptance is tracked in [issue #23](https://github.com/matthewhand/pipecat-lan-private/issues/23).
+The Ubuntu-Max Compose service has its own bind address and port. LAN browser microphone access requires a secure browser origin, an access policy and working WebRTC connectivity. For the owner’s [physical acceptance record (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23), note the source revision and image, browser and device, whether a spoken input produced an audible reply on the physical speaker, and whether reconnect recovered. Record the LAN access and rollback decision separately.
 
 ### Operator diagnostics
 
