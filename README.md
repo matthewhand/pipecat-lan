@@ -20,9 +20,9 @@ Browser (SmallWebRTC, port 8186) or thin client (raw-PCM WebSocket, separate por
   → reply audio to the connected client
 ```
 
-## Host-only development setup
+## First run on the development host
 
-From a fresh checkout, create a Python 3.12 environment and run the offline tests. On a host without the standard `venv` module, use `python3.12 -m virtualenv .venv` if virtualenv is installed.
+Run the offline suite from a fresh checkout with Python 3.12. Installing the pinned dependencies requires a package source. The tests use fixtures and run without a microphone, model servers or gateway credentials.
 
 ```sh
 python3.12 -m venv .venv
@@ -30,22 +30,40 @@ python3.12 -m venv .venv
 .venv/bin/python -m pytest -q tests
 ```
 
-To configure a host experiment, create a private `.env` only if needed. The example uses `LITELLM_MODEL=flash-lite`. A gateway on the LAN can route recognized speech to paid cloud providers. Confirm the selected route before a voice session.
+On a host without the standard `venv` module or `ensurepip`, use `python3.12 -m virtualenv .venv` for the first command if `virtualenv` is installed.
+
+### Connect a browser on loopback
+
+The browser sends microphone audio over SmallWebRTC. These are the default backends selected by the host example. They must already be available to complete a spoken turn.
+
+| Stage | Model or routing group | API root |
+| --- | --- | --- |
+| Transcribe speech | `nemotron-asr` | `http://127.0.0.1:18083/v1` |
+| Generate a reply | `flash-lite` via LiteLLM | `http://127.0.0.1:8000/v1` |
+| Speak the reply | `qwen3-vd` via the WAV adapter | `http://127.0.0.1:18081/v1` |
+
+Create a private configuration in the checkout. This preserves an existing `.env`.
 
 ```sh
-[ -e .env ] || (umask 077; set -C; cat .env.example > .env)
-.venv/bin/python p0_preflight.py  # GET-only route inventory
-.venv/bin/python doctor.py        # GET-only dependency probes
+(umask 077 && cp -n .env.example .env)
 ```
 
-For an approved loopback experiment, start the browser UI at `http://127.0.0.1:8186/client/`.
+For a voice session, set `LITELLM_API_KEY` in `.env` to an approved gateway client credential and keep `TTS_INSTRUCTIONS` nonempty for Qwen3 VoiceDesign. Exported shell variables take precedence over `.env`. Check the selected LiteLLM group's routing and billing before speaking. A loopback gateway can forward transcribed speech to a cloud provider.
+
+An existing Faster-Whisper setup can keep `STT_MODEL=whisper-1` and set `STT_BASE_URL` to its own API root.
+
+For an approved local session, use a spare loopback port. Open `http://127.0.0.1:18186/client/` in a browser on the same host, select **Connect**, and allow microphone access. Stop the development runner with Ctrl+C.
 
 ```sh
-.venv/bin/python bot.py -t webrtc --host 127.0.0.1 --port 8186
+.venv/bin/python bot.py -t webrtc --host 127.0.0.1 --port 18186
 ```
 
-LAN web/mic access requires separate secure HTTPS termination, identity controls
-and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gates.
+The Ubuntu-Max Compose service has its own bind address and port. LAN browser microphone access requires a secure browser origin, an access policy and working WebRTC connectivity. Physical microphone and speaker acceptance is tracked in [issue #23](https://github.com/matthewhand/pipecat-lan-private/issues/23).
+
+### Operator diagnostics
+
+- `.venv/bin/python doctor.py` performs credential-free metadata GETs for the gateway, STT and TTS endpoints and an auxiliary ASR hub (`ASR_HUB_BASE_URL`, default port 18080). An unavailable auxiliary hub also gives a nonzero exit.
+- `.venv/bin/python p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. Its metadata checks can run without a gateway credential. Speech, route billing and microphone acceptance require separate evidence.
 
 ## P0.5 voice safety (source-only)
 
@@ -61,8 +79,6 @@ and WebRTC connection planning. Do not expose 8186 on 0.0.0.0 without these gate
   cooldown (default 60s). LiteLLM's independent router retries/fallbacks still
   need separate operational approval and cost assurances.
 - See [P0.5 audit](docs/archive/P0.5-AUDIT-2026-10-25.md). The owner subsequently approved paid inference through tiny; the group can route recognized speech to cloud providers.
-- Offline regression: `.venv/bin/python -m pytest -q tests`; read-only metadata:
-  `.venv/bin/python p0_preflight.py`. Neither requests inference.
 
 ## Docker Compose on Ubuntu-Max
 

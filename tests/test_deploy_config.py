@@ -101,3 +101,20 @@ def test_single_service_keeps_smallwebrtc_on_lan_port():
     assert "- webrtc" in compose or "- -t" in compose
     assert "--host" in override and "${PIPECAT_HOST:-10.0.0.30}" in override
     assert "${PIPECAT_PORT:-8186}" in override
+
+
+def test_first_run_example_matches_default_voice_route(monkeypatch):
+    from dotenv import dotenv_values
+    from config import Settings
+
+    example = dotenv_values(ROOT / ".env.example")
+    assert example["LITELLM_API_KEY"] == ""
+    for key in example:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("LITELLM_API_KEY", "fixture")
+    monkeypatch.setenv("TTS_INSTRUCTIONS", example["TTS_INSTRUCTIONS"])
+    defaults = Settings.from_env()
+    for key, value in example.items():
+        if key != "LITELLM_API_KEY":
+            monkeypatch.setenv(key, value)
+    assert Settings.from_env() == defaults
