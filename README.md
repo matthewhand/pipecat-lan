@@ -1,8 +1,8 @@
-# Pipecat LAN voice prototype (isolated staging)
+# Pipecat LAN voice service
 
-Pipecat 1.14.0 serves the SmallWebRTC browser UI. The Ubuntu-Max Compose profile is intended for a trusted LAN only; it does not provide authentication. Source defaults do not establish what is currently deployed.
+Talk to a voice assistant from a browser over WebRTC or from a thin client over a raw PCM WebSocket. Pipecat connects speech recognition, a configurable LLM gateway and speech synthesis. The local browser page serves its own interface and requests microphone access when you select **Connect**.
 
-[PR #44](https://github.com/matthewhand/pipecat-lan-private/pull/44) records 312 passing offline tests on the merged source. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used commit `0db1c2b` from PR #40. The physical microphone canary and LAN binding or cutover remain with the owner in [#23](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7244020445). The optional [Ming speech synthesis profile](docs/MING_TTS_CANARY_20261130.md) has offline fixture coverage. Live synthesis and interruption still require a separate canary.
+The Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan-private/issues/23) remains open. The optional [Ming speech synthesis profile](docs/MING_TTS_CANARY_20261130.md) has separate offline coverage.
 
 ## Browser preview
 
