@@ -6,5 +6,6 @@ __pycache__/
 *.pyc
 *.log
 rollback/
+.ming-runtime/
 stage-nemotron-*.sh
 swap-nemotron-*.py

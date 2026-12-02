@@ -121,7 +121,7 @@ async function connect() {
     signal.throwIfAborted();
     await peer.setLocalDescription(offer);
     await waitForIce(peer, signal);
-    const response = await fetch("/api/offer", {
+    const response = await fetch(new URL("../api/offer", window.location.href).pathname, {
       method: "POST", mode: "same-origin", redirect: "error", signal,
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({sdp: peer.localDescription.sdp, type: "offer"}),

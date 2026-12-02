@@ -1,7 +1,8 @@
 """Pipecat adapter for audio.cpp-hub's WAV-returning /v1/audio/speech endpoint.
 
 Do not assume the hub produces OpenAI PCM or honours all OpenAI voice parameters.
-Only WAV PCM 16-bit is accepted. No provider failover or external URLs.
+Default paths accept WAV PCM 16-bit. Ming optionally uses a preflighted, bounded
+sentence-streaming lease protocol; it is disabled by default. No provider failover.
 """
 import asyncio
 import io
@@ -9,12 +10,16 @@ import re
 import wave
 import time
 from collections import deque
+from dataclasses import dataclass
 from collections.abc import AsyncGenerator
 
 import aiohttp
 import numpy as np
 import soxr
-from pipecat.frames.frames import ErrorFrame, Frame, TTSAudioRawFrame, TTSStartedFrame
+from pipecat.frames.frames import CancelFrame, ErrorFrame, Frame, InterruptionFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame
+from pipecat.processors.frame_processor import FrameDirection
+from ming_phrase_stream import (MING_PROTOCOL, MING_PROTOCOL_HEADER, MAX_STREAM_BYTES,
+                                PCMConverter, iter_pcm_sse, stream_format, verify_capabilities)
 from pipecat.services.tts_service import TTSService
 from pipecat.services.settings import TTSSettings
 from loguru import logger
@@ -83,15 +88,32 @@ def wav_to_pcm(data: bytes, target_rate: int = 24000) -> bytes:
         pcm = soxr.resample(pcm, rate, target_rate)
     return np.clip(np.rint(pcm), -32768, 32767).astype("<i2").tobytes()
 
+class _MingInterrupted(Exception):
+    """End only this stale generator; do not cancel the Pipecat processor task."""
+
+
+@dataclass(eq=False)
+class _MingEpoch:
+    valid: bool = True
+
+
+@dataclass(eq=False)
+class _MingRun:
+    epoch: _MingEpoch
+    session: object = None
+
+
 class HubWavTTSService(TTSService):
-    def __init__(self, *, base_url: str, model: str, voice: str, instructions: str = ""):
+    def __init__(self, *, base_url: str, model: str, voice: str, instructions: str = "", ming_phrase_streaming: bool = False):
+        if ming_phrase_streaming and model != "ming3-tts":
+            raise ValueError("Ming phrase streaming requires the ming3-tts alias")
         if model == "qwen3-vd" and not instructions.strip():
             raise ValueError("Qwen3 VoiceDesign requires voice instructions")
         super().__init__(
             sample_rate=24000, push_start_frame=False, push_stop_frames=True,
             # Keep the context open during a slow later segment. Turn completion
             # and interruptions close it immediately, as with other HTTP services.
-            stop_frame_timeout_s=SYNTHESIS_TIMEOUT_SECONDS + 1 if model == "zonos3_mini" else 3,
+            stop_frame_timeout_s=SYNTHESIS_TIMEOUT_SECONDS + 1 if model == "zonos3_mini" or ming_phrase_streaming else 3,
             settings=TTSSettings(model=model, voice=voice or None, language=None),
         )
         # Pipecat sets TTSService.sample_rate on StartFrame, and it is initially 0.
@@ -101,6 +123,9 @@ class HubWavTTSService(TTSService):
         self.model = model
         self.voice = voice
         self.instructions = instructions
+        self.ming_phrase_streaming = ming_phrase_streaming
+        self._ming_epochs = {}
+        self._ming_runs = set()
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -110,6 +135,10 @@ class HubWavTTSService(TTSService):
             return
         if len(text) > 2000:
             yield ErrorFrame(error="TTS text too long")
+            return
+        if self.ming_phrase_streaming:
+            async for frame in self._run_ming_phrase_stream(text, context_id):
+                yield frame
             return
         payload = {"model": self.model, "response_format": "wav"}
         if self.voice:
@@ -176,3 +205,147 @@ class HubWavTTSService(TTSService):
             yield ErrorFrame(error=f"Local hub TTS failed: {type(exc).__name__}")
         except (aiohttp.ClientError, TimeoutError) as exc:
             yield ErrorFrame(error=f"Local hub TTS failed: {type(exc).__name__}")
+
+    def _ming_valid(self, context_id: str, epoch=None) -> bool:
+        current = self._ming_epochs.get(context_id)
+        return current is not None and current.valid and (epoch is None or current is epoch)
+
+    async def on_turn_context_created(self, context_id: str):
+        await super().on_turn_context_created(context_id)
+        if not self.ming_phrase_streaming:
+            return
+        # Context IDs belong to whole LLM turns, not individual sentences.
+        active = {ticket.epoch for ticket in self._ming_runs}
+        self._ming_epochs = {
+            key: epoch for key, epoch in self._ming_epochs.items()
+            if epoch in active or key in self._tts_contexts or self.audio_context_available(key)
+        }
+        if context_id not in self._ming_epochs:
+            self._ming_epochs[context_id] = _MingEpoch()
+
+    async def _invalidate_ming(self, *, all_contexts: bool):
+        if not self.ming_phrase_streaming:
+            return
+        keep = set() if all_contexts else {
+            key for key, value in self._tts_contexts.items() if not value.interruptible
+        }
+        # Invalidate synchronously before the first await. Snapshot sessions so
+        # a late A finalizer never closes a newly-created B request.
+        for context_id, epoch in self._ming_epochs.items():
+            if context_id not in keep:
+                epoch.valid = False
+        sessions = [
+            ticket.session for ticket in tuple(self._ming_runs)
+            if not ticket.epoch.valid and ticket.session is not None
+        ]
+        for session in sessions:
+            await session.close()
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        if self.ming_phrase_streaming and isinstance(frame, InterruptionFrame):
+            await self._invalidate_ming(all_contexts=False)
+        await super().process_frame(frame, direction)
+
+    async def cancel(self, frame: CancelFrame):
+        await self._invalidate_ming(all_contexts=True)
+        await super().cancel(frame)
+
+    async def create_audio_context(self, context_id: str):
+        if self.ming_phrase_streaming and not self._ming_valid(context_id):
+            return
+        await super().create_audio_context(context_id)
+
+    async def append_to_audio_context(self, context_id: str, frame):
+        if self.ming_phrase_streaming and not self._ming_valid(context_id):
+            return
+        await super().append_to_audio_context(context_id, frame)
+
+    async def _push_audio_context_item(self, context_id, item, playback):
+        if self.ming_phrase_streaming and not self._ming_valid(context_id):
+            return
+        await super()._push_audio_context_item(context_id, item, playback)
+
+    async def push_frame(self, frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM):
+        if self.ming_phrase_streaming and isinstance(frame, (TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame)):
+            if not self._ming_valid(frame.context_id):
+                return
+        await super().push_frame(frame, direction)
+
+    async def _run_ming_phrase_stream(self, text: str, context_id: str):
+        epoch = self._ming_epochs.get(context_id)
+        if not self._ming_valid(context_id, epoch):
+            return
+        ticket = _MingRun(epoch)
+        self._ming_runs.add(ticket)
+        payload = {
+            "model": self.model, "input": text, "stream": True,
+            "stream_format": "sse", "response_format": "pcm", "archive": False,
+        }
+        if self.voice:
+            payload["voice"] = self.voice
+        if self.instructions:
+            payload["instructions"] = self.instructions
+
+        def check():
+            if not self._ming_valid(context_id, epoch):
+                raise _MingInterrupted
+
+        opened = False
+        try:
+            async with (
+                asyncio.timeout(SYNTHESIS_TIMEOUT_SECONDS),
+                aiohttp.ClientSession(trust_env=False) as session,
+            ):
+                ticket.session = session
+                check()
+                await verify_capabilities(session, self.url, self.model)
+                check()
+                async with session.post(
+                    self.url, json=payload, allow_redirects=False,
+                    headers={MING_PROTOCOL_HEADER: MING_PROTOCOL, "X-Hub-No-Archive": "true"},
+                ) as response:
+                    check()
+                    if response.status != 200:
+                        raise ValueError("Ming speech request failed")
+                    if response.content_length is not None and response.content_length > MAX_STREAM_BYTES:
+                        raise ValueError("Ming SSE exceeds size limit")
+                    fmt = stream_format(response.headers)
+                    converter = PCMConverter(fmt, self.output_sample_rate)
+                    async for raw in iter_pcm_sse(response.content, fmt):
+                        check()
+                        part = converter.convert(raw)
+                        if not part:
+                            continue
+                        if not opened:
+                            await self.start_tts_usage_metrics(text)
+                            check()
+                            if not self.audio_context_available(context_id):
+                                await self.create_audio_context(context_id)
+                                check()
+                                yield TTSStartedFrame(context_id=context_id)
+                            opened = True
+                        check()
+                        yield TTSAudioRawFrame(part, self.output_sample_rate, 1, context_id=context_id)
+                    # Only clean metadata + [DONE] + EOF authorizes a resampler
+                    # tail. Never flush or emit a stop frame from a late finally.
+                    check()
+                    tail = converter.convert(b"", last=True)
+                    if tail:
+                        if not opened:
+                            await self.start_tts_usage_metrics(text)
+                            check()
+                            if not self.audio_context_available(context_id):
+                                await self.create_audio_context(context_id)
+                                check()
+                                yield TTSStartedFrame(context_id=context_id)
+                            opened = True
+                        check()
+                        yield TTSAudioRawFrame(tail, self.output_sample_rate, 1, context_id=context_id)
+        except _MingInterrupted:
+            return
+        except (ValueError, UnicodeError, aiohttp.ClientError, TimeoutError, RuntimeError) as exc:
+            if not self._ming_valid(context_id, epoch):
+                return
+            yield ErrorFrame(error=f"Local Ming phrase stream failed: {type(exc).__name__}")
+        finally:
+            self._ming_runs.discard(ticket)

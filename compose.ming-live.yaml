@@ -1,0 +1,71 @@
+# Explicit owner-gated local profile. Source definition is not a deployment receipt.
+# Select only after the private image, local dependencies and HTTPS ingress are verified.
+services:
+  pipecat:
+    profiles: [manual-ming-live]
+    image: ${PIPECAT_MING_IMAGE:?verified-offline-image-required}
+    pull_policy: never
+    build: !reset null
+    env_file: !reset []
+    container_name: pipecat-lan
+    network_mode: host
+    ports: !reset []
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: !override ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: !override [ALL]
+    security_opt: !override ["no-new-privileges:true"]
+    cpus: "2.0"
+    mem_limit: 2g
+    pids_limit: 128
+    command: ["-t", "webrtc", "--host", "${PIPECAT_MING_BIND:?verified-bind-address-required}", "--port", "${PIPECAT_MING_PORT:-8186}", "--ice-servers"]
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHON_DOTENV_DISABLED: "1"
+      OTEL_SDK_DISABLED: "true"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PIPECAT_LOG_LEVEL: INFO
+      PIPECAT_HOST: ${PIPECAT_MING_BIND:?verified-bind-address-required}
+      PIPECAT_PORT: "${PIPECAT_MING_PORT:-8186}"
+      PIPECAT_MING_LIVE: "1"
+      PIPECAT_OWNER_GATE_FILE: /run/secrets/pipecat-owner-gate
+      PIPECAT_OWNER_ORIGIN: ${PIPECAT_MING_ORIGIN:?verified-https-origin-required}
+      PIPECAT_ICE_SERVERS: "[]"
+      LLM_DIRECT_LOCAL: "1"
+      LITELLM_BASE_URL: http://127.0.0.1:1234/v1
+      LITELLM_MODEL: qwen3.8-27b-pi-adapted
+      # Non-secret SDK sentinel; no gateway/provider credential is inherited.
+      LITELLM_API_KEY: local-no-auth
+      LLM_CONTEXT_TOKENS: "4096"
+      LLM_MAX_REPLY_TOKENS: "128"
+      LLM_BUSY_WAIT_SECONDS: "5"
+      LLM_TURN_TIMEOUT_SECONDS: "30"
+      STT_BASE_URL: ${PIPECAT_MING_STT_URL:-http://127.0.0.1:18083/v1}
+      STT_MODEL: ${PIPECAT_MING_STT_MODEL:-nemotron-asr}
+      TTS_HUB_BASE_URL: ${PIPECAT_MING_TTS_URL:?verified-ming-hub-required}
+      TTS_MODEL: ming3-tts
+      TTS_VOICE: ""
+      TTS_INSTRUCTIONS: ""
+      MING_PHRASE_STREAMING: "1"
+    volumes:
+      - type: bind
+        source: ${PIPECAT_MING_GATE_FILE:?owned-0600-file-required}
+        target: /run/secrets/pipecat-owner-gate
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, python, healthcheck.py]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"

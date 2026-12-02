@@ -19,6 +19,7 @@ function microphone() {
 
 function browser(grant, options = {}) {
   const window = new EventTarget();
+  window.location = {href: options.href || "https://voice.invalid/local/"};
   const elements = new Map(["#connect", "#reply", "#play", "#status"].map(name => [name, new EventTarget()]));
   const audio = elements.get("#reply");
   audio.pause = () => {};
@@ -47,7 +48,7 @@ function browser(grant, options = {}) {
   vm.runInNewContext(source, {
     window, document: {querySelector: selector => elements.get(selector)},
     navigator: {mediaDevices: {getUserMedia: constraint => { constraints.push(constraint); return grant(); }}},
-    RTCPeerConnection: MockPeer, AbortController,
+    RTCPeerConnection: MockPeer, AbortController, URL,
     MediaStream: class {constructor(tracks) { this.tracks = tracks; }},
     crypto: {randomUUID: () => "session-id"},
     setTimeout: callback => {
@@ -115,6 +116,23 @@ test("ICE timeout releases the microphone and prevents a late offer", async () =
   assert.equal(ui.peer.closed, true);
   assert.equal(mic.track.stopped, true);
   assert.match(ui.status(), /timed out/);
+});
+
+test("signalling stays under the served root or proxy prefix", async () => {
+  for (const [href, expected] of [
+    ["https://voice.invalid/local/", "/api/offer"],
+    ["https://voice.invalid/ming/local/", "/ming/api/offer"],
+    ["https://voice.invalid/ming/local/?mode=voice", "/ming/api/offer"],
+  ]) {
+    const mic = microphone(), ui = browser(async () => mic, {href});
+    ui.click("#connect");
+    await settle();
+    assert.equal(ui.offers.length, 1);
+    assert.equal(ui.offers[0].url, expected);
+    assert.equal(ui.offers[0].init.mode, "same-origin");
+    ui.window.dispatchEvent(new Event("pagehide"));
+    assert.equal(mic.track.stopped, true);
+  }
 });
 
 test("matching RTVI acknowledgement, remote audio and autoplay recovery", async () => {

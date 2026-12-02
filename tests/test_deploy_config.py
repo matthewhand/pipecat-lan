@@ -26,13 +26,18 @@ def test_deploy_host_and_port_are_env_configurable():
     assert 'PIPECAT_PORT: "${PIPECAT_PORT:-8186}"' in override
 
 
-def test_healthcheck_covers_pipecat_stt_and_tts():
+def test_healthcheck_covers_pipecat_stt_and_tts(monkeypatch):
     override = (ROOT / "compose.ubuntu-max.yaml").read_text()
     assert "healthcheck.py" in override
-    script = (ROOT / "healthcheck.py").read_text()
-    assert "PIPECAT_PORT" in script
-    assert "18083/v1/models" in script
-    assert "18081/v1/models" in script
+    for key in ("PIPECAT_HOST", "PIPECAT_PORT", "STT_BASE_URL", "TTS_HUB_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("LITELLM_API_KEY", "fixture")
+    monkeypatch.setenv("TTS_INSTRUCTIONS", "Fixture voice")
+    requests = healthcheck.health_requests(healthcheck.Settings.from_env(), None)
+    assert [request.full_url for request in requests] == [
+        "http://10.0.0.30:8186/status", "http://127.0.0.1:18083/v1/models",
+        "http://127.0.0.1:18081/v1/models"]
+    assert all(request.get_method() == "GET" and not request.headers for request in requests)
 
 
 def test_healthcheck_rejects_blank_key_without_probing(monkeypatch):
@@ -47,6 +52,8 @@ def test_healthcheck_rejects_blank_key_without_probing(monkeypatch):
 def test_healthcheck_uses_direct_bounded_probes(monkeypatch, failure):
     monkeypatch.setenv("LITELLM_API_KEY", "fixture")
     monkeypatch.setenv("TTS_INSTRUCTIONS", "Fixture voice")
+    for key in ("PIPECAT_HOST", "PIPECAT_PORT", "STT_BASE_URL", "TTS_HUB_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
     opener = MagicMock()
     response = opener.open.return_value.__enter__.return_value
     response.status = 200 if failure is None else failure
@@ -58,8 +65,12 @@ def test_healthcheck_uses_direct_bounded_probes(monkeypatch, failure):
     proxy, redirects = build.call_args.args
     assert proxy.proxies == {}
     assert redirects.redirect_request(None, None, 302, None, None, "http://fixture") is None
-    expected_urls = healthcheck.URLS if failure is None else healthcheck.URLS[:1]
-    assert [call.args[0] for call in opener.open.call_args_list] == list(expected_urls)
+    expected_urls = ["http://10.0.0.30:8186/status", "http://127.0.0.1:18083/v1/models",
+                     "http://127.0.0.1:18081/v1/models"]
+    if failure is not None:
+        expected_urls = expected_urls[:1]
+    assert [call.args[0].full_url for call in opener.open.call_args_list] == expected_urls
+    assert all(call.args[0].get_method() == "GET" for call in opener.open.call_args_list)
     assert all(call.kwargs == {"timeout": 1} for call in opener.open.call_args_list)
 
 

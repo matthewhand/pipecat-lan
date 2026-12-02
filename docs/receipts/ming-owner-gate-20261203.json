@@ -1,0 +1,165 @@
+{
+  "schema": "ming-pipecat-owner-gate-source-verification-v1",
+  "source_base_commit": "6ac210f87706985ae9007fceb833c10dfb57967e",
+  "work_branch": "release/ming-owner-gate-20261203",
+  "recorded_source_state_utc": "2026-12-02T22:01:58Z",
+  "status": "source independently verified; runtime acceptance is recorded separately",
+  "source_manifest_hash_algorithm": "SHA-256 of UTF-8 JSON source_sha256 with sorted keys and compact separators; this receipt excluded",
+  "source_manifest_sha256": "33792f892882204ff19a6daa6d81738f3f91202dc0165a6c2051f8c82efc812e",
+  "source_sha256": {
+    ".gitignore": "2eb918776605ceeaf47a90a2dfdca579248286ff6224a740c65d1ee965d59137",
+    "Dockerfile": "15e7f5826c05616fb88e8d7747fd26a0fcd3fb03051e90588f5f93eb6f075b76",
+    "Dockerfile.ming-offline": "cdd9481853eadf9186175d765ec4f53bfb4d54d7391a4f3d4c0eaa0913d0be4e",
+    "README.md": "4960a46a160694bf181a8cfd8619030c949c8b18b802a317647d7fe4cd99ee2b",
+    "bot.py": "a51bf7c00540dd7c427106de3f36affbffbf5ca319138227f33290c71c92056d",
+    "clients/local/voice.js": "f5f63b1ba5eb2fc1d9346ba2bd3f07c4f3116f294f2eb3a1d28d8a2240b9c80f",
+    "compose.ming-live.yaml": "51e7b47ebb3ce61160517c84585f2c6142e7e784d55e52cdce06635e527a8312",
+    "config.py": "bbb41567ebef3d64e8ca88648d50967f77856fe40b94762342e9104a107b608f",
+    "docs/MING_LIVE_20261203.md": "a3fc25062072a488061ced94b5b5e37d188085442fe99b0235f176b33ac39a88",
+    "healthcheck.py": "938adf142bc363f0919fd0a61623aa81fb23be630ee48b213d0576a0ad43f227",
+    "hub_tts.py": "2bdf6cda6934e09c3a0586215238b14835322b9da76a574619122a610dcb1cf9",
+    "integrations/ming/native/LICENSE.audio-cpp": "8f0b762d062e1ec79a3e73189b29474051c0e957973f43146aefeb03f2e11581",
+    "integrations/ming/native/README.md": "dc0f599a26fb7468f64aa6a0298553cebe77be41d4595e57afa182a3e1189b5e",
+    "integrations/ming/native/cpu-canary-receipt.json": "c74725895d54a540b1116f7b0c59f781424a24a7b84a612036790d750d99b005",
+    "integrations/ming/native/dec03_request_cancel_http.cpp": "e8d447cd3bef145a8d486af1b9348ee35a517c578391666ca3137a0d8d55d17b",
+    "integrations/ming/native/native-lease-v1.patch": "a1fb3f9fb18af58e70ee35258c671eeecd1de8c929d08ee9619f9cade8524bb7",
+    "integrations/ming/native/source-receipt.json": "e468a55a87c11a5e4330367fced1d0afc32e4baea02fb8e0e958b2c1c88867bb",
+    "local_clients.py": "05acb7dbf8f63c0e11cb39453a0765e53b0fd16b7787fdecb72ebf5529b33a5f",
+    "ming_phrase_stream.py": "2ee69658fb49f88f1b777e1e877c9446d3d385e716af95764ec2837adaa5126a",
+    "owner_access.py": "64ee5628150573ebf0d47b889d037ac41fcc474ef1c8e246da81f66f7ec684c2",
+    "tests/local_voice_client.cjs": "f5b0969482d680eab6c0984713e9050d12855fdae2db763f3c991324e9763834",
+    "tests/test_deploy_config.py": "2ffbf3d5c2ea56df2a1060befa468fca94342c320bc4d0c7d3e9d8fda80decf5",
+    "tests/test_ming_local_runtime.py": "eee56469a79ed0b14f188d95460e3cda12ff8272a56b402c6154eb5739aadbe2",
+    "tests/test_ming_phrase_stream.py": "edaa5835c58e62dfce0342747ca5852769948829725ef4befdd9c675302e73c5",
+    "tests/test_owner_access.py": "6e6c7c6f20bae37d35c0009be64bbafc64a4512c4491edb0c3ee1f54b1757759",
+    "voice_policy.py": "798f862a1430934b6c312f57b220676c2478e10927036f6021dcf8fdde755cdb",
+    ".dockerignore": "715847ce8171e3459cd32d78d5dc882e6348448349bd06ca6d5b344197e16fbf"
+  },
+  "imported_pipecat_patch_sha256": "02f881d25d25c12cd28aa668d253fb8b7c15c88da1736d37e9bad08562d2322c",
+  "tests": {
+    "observed_utc": "2026-12-02T22:00:10Z",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "pytest",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "tests"
+    ],
+    "environment": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+      "PYTHON_DOTENV_DISABLED": "1",
+      "OPENAI_API_KEY": "offline-fixture-unused"
+    },
+    "passed": 526,
+    "failed": 0,
+    "skipped": 0,
+    "pytest_seconds": 10.649,
+    "junit_sha256": "471c83e1f3141f179fb354044cd0389a3d0cebbf9d6c54ca620f48cd4da22d75",
+    "warnings": [
+      "Python audioop deprecation",
+      "Pipecat AudioContextTTSService deprecation"
+    ],
+    "node_lifecycle_cases": {
+      "passed": 4,
+      "command": [
+        "node",
+        "--test",
+        "tests/local_voice_client.cjs"
+      ],
+      "included_by_python_wrapper": true
+    },
+    "compose": {
+      "observed_utc": "2026-12-02T21:56:06Z",
+      "version": "2.40.3+ds1-0ubuntu1~24.04.1",
+      "environment_source": "--env-file /dev/null with fictional operator values",
+      "checks": {
+        "no_env_file": true,
+        "no_build": true,
+        "no_ports": true,
+        "host_network": true,
+        "pull_never": true,
+        "readonly": true,
+        "uid": true,
+        "no_ice": true,
+        "only_safe_sdk_sentinel": true,
+        "gate_mount_only": true,
+        "direct_local": true,
+        "no_dotenv": true,
+        "no_telemetry": true,
+        "no_new_privileges": true,
+        "cap_drop_all": true,
+        "no_unexpected_env_keys": true
+      },
+      "exit_code": 0
+    },
+    "python_syntax_modules": [
+      "bot.py",
+      "config.py",
+      "healthcheck.py",
+      "hub_tts.py",
+      "ming_phrase_stream.py",
+      "owner_access.py",
+      "local_clients.py",
+      "voice_policy.py"
+    ]
+  },
+  "independent_security_review": {
+    "reviewer": "separate read-only native builder reviewer",
+    "scope": "owner gate, pinned runner integration, direct local clients, profile, health separation, privacy and browser prefix",
+    "findings_resolved": [
+      "Validate real parsed startup arguments before Daily/Vonage/storage side effects",
+      "Allow only local WebRTC routes, denying optional Daily/telephony and unused WebSockets",
+      "Match actual producer timing metric names and test the real producer/filter"
+    ],
+    "final_owner_access_sha256": "64ee5628150573ebf0d47b889d037ac41fcc474ef1c8e246da81f66f7ec684c2",
+    "blocking_findings_remaining": 0,
+    "not_claimed_as_independent_test_execution": true
+  },
+  "custody": {
+    "canonical_main_preserved": true,
+    "worktrees": 1,
+    "local_branches": 2,
+    "stashes": 0,
+    "index_lock": false,
+    "preexisting_env_stat_unchanged": true,
+    "root_available_bytes": 36648841216,
+    "minimum_root_floor_bytes": 32212254720,
+    "prior_idle_opencode_session_preserved": true,
+    "raw_offline_receipts": ".ming-runtime/verification/20261203-owner-gate/",
+    "native_source_and_evidence": "integrations/ming/native/"
+  },
+  "boundaries": {
+    "source_writer_ran_model_inference": false,
+    "source_writer_installed_downloaded": false,
+    "source_writer_changed_services": false,
+    "source_writer_committed_pushed_or_merged": false,
+    "hosted_ci_triggered": false,
+    "physical_microphone_speaker_acceptance": false,
+    "live_owner_https_acceptance": false,
+    "publication_score": "Unscored",
+    "owner_issue_23": "must remain open until physical acceptance"
+  },
+  "root_independent_test_verification": {
+    "observed_utc": "2026-12-02T22:07:24Z",
+    "passed": 526,
+    "failed": 0,
+    "skipped": 0,
+    "wall_seconds": 11.741,
+    "network": "isolated loopback namespace",
+    "source_read_only": true,
+    "source_manifest_unchanged": true,
+    "junit_sha256": "1255872550933c75966ce616164fbe6e0893dd5b483dcebde9777e7ed6598c5a",
+    "initial_setup_attempt": "stopped before pytest at unnecessary namespace link setup; source unchanged",
+    "diff_check": "All source passes; exact imported .patch retains required blank context-line markers. Patch SHA unchanged and git apply --check passes against pinned native base."
+  },
+  "existing_offline_base_image": {
+    "image_id": "sha256:fa7bb86736f6c09113537b2e8b049ffa0f7182cb4d5c5c24f1e1ebca13fe9e06",
+    "requirements_lock_sha256": "fb9a1b2c96157cc4f7729d63b09aeb0311c4d6499111e5c9b0cd5a2c39821e87",
+    "matching_lock_pins": 110,
+    "reviewed_venv_differs_on": "dnspython and eight OpenTelemetry packages; exact-image runtime gate remains separate",
+    "image_env_file_present": false
+  }
+}
