@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Reference thin client for pipecat-lan's `-t websocket` raw-PCM transport.
 
-Only needs Python 3.9+ and `websockets` (Pi OS: `sudo apt install python3-websockets`).
+Requires Python 3.9+ and websockets >= 10.0 (Pi OS Bookworm: python3-websockets).
+On Bullseye, install websockets >= 10.0 in a virtual environment.
 
 Live microphone to speaker on a Pi (reconnects forever if WiFi drops):
 
@@ -240,12 +241,10 @@ async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, o
     sink = AudioSink(out, out_wav, out_rate or rate)
     state = {"rate": rate, "first_audio_at": None, "received_audio_bytes": 0,
              "last_rx_at": None, "transcripts": []}
-    try:
-        async with (
-            asyncio.timeout(max_seconds),
-            websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
-                               ping_timeout=PING_SECONDS) as ws,
-        ):
+
+    async def stream_wav():
+        async with websockets.connect(url, max_size=None, ping_interval=PING_SECONDS,
+                                      ping_timeout=PING_SECONDS) as ws:
             await ws.send(json.dumps({"type": "hello", "client": "raw_ws_client", "sample_rate": rate}))
             ready = asyncio.Event()
             receiver = asyncio.create_task(_receiver(ws, sink, state, ready=ready))
@@ -280,6 +279,15 @@ async def run_once(url: str, *, wav=None, out=None, out_wav=False, rate=16000, o
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+        return sent, speech_end
+
+    try:
+        sent, speech_end = await asyncio.wait_for(stream_wav(), timeout=max_seconds)
+    except asyncio.TimeoutError as exc:
+        # Before Python 3.11, wait_for raises a separate asyncio exception.
+        if isinstance(exc, TimeoutError):
+            raise
+        raise TimeoutError(*exc.args) from exc
     finally:
         sink.close()
     first = state["first_audio_at"]

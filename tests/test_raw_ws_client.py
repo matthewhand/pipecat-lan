@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import wave
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -54,7 +54,7 @@ def test_round_trip_against_fake_server(tmp_path):
     hello = {}
     pings = []
 
-    async def handler(ws):
+    async def handler(ws, path=None):
         async for message in ws:
             if isinstance(message, str):
                 msg = json.loads(message)
@@ -144,9 +144,13 @@ def test_wav_deadline_cancels_blocked_upload(tmp_path, monkeypatch):
         monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
         wav = tmp_path / "input.wav"
         wav.write_bytes(wav_bytes())
+        out = tmp_path / "reply.wav"
         prior_tasks = asyncio.all_tasks()
         with pytest.raises(TimeoutError):
-            await raw_ws_client.run_once("ws://fixture", wav=wav, max_seconds=0.25)
+            await raw_ws_client.run_once("ws://fixture", wav=wav, out=str(out),
+                                         out_wav=True, max_seconds=0.25)
+        with wave.open(str(out), "rb") as reply:
+            assert reply.getnframes() == 0
         assert isinstance(ws.sent.get_nowait(), str)
         assert isinstance(ws.sent.get_nowait(), bytes)
         assert closed.is_set()
@@ -200,8 +204,8 @@ def test_stdin_reconnects_after_busy_and_lost_lease(monkeypatch):
 
         monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
         monkeypatch.setattr(raw_ws_client, "_read_stdin", read)
-        async with asyncio.TaskGroup() as group:
-            task = group.create_task(raw_ws_client.run_stdin("ws://fixture", reconnect=True))
+        task = asyncio.create_task(raw_ws_client.run_stdin("ws://fixture", reconnect=True))
+        try:
             assert json.loads(await busy.sent.get())["type"] == "hello"
             assert json.loads(await expired.sent.get())["type"] == "hello"
             expired.incoming.put_nowait('{"type":"ready"}')
@@ -210,7 +214,10 @@ def test_stdin_reconnects_after_busy_and_lost_lease(monkeypatch):
             expired.incoming.put_nowait('{"type":"error","code":"lease_lost"}')
             assert json.loads(await final.sent.get())["type"] == "hello"
             assert busy.sent.empty() and expired.sent.empty()
+        finally:
             task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     asyncio.run(asyncio.wait_for(scenario(), 5))
 
