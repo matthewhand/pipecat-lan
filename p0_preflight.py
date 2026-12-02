@@ -12,6 +12,8 @@ from pathlib import Path
 import urllib.request
 
 import yaml
+from dotenv import load_dotenv
+
 from config import local_url, model_slug
 
 HOME = Path.home()
@@ -135,8 +137,37 @@ def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
     return warnings
 
 
+def service_root(name: str, default: str) -> str:
+    return local_url(os.getenv(name, default), name).removesuffix("/v1")
+
+
+def check_advertised(root: str, model: str, stage: str) -> None:
+    require(bool(model), f"{stage} model must be nonempty")
+    models = fetch_json(root + "/v1/models").get("data", [])
+    require(any(item.get("id") == model for item in models),
+            f"{stage} model {model!r} is not advertised")
+
+
+def check_whisper(root: str) -> None:
+    stt = fetch_json(root + "/openapi.json")
+    try:
+        schema = stt["components"]["schemas"]["Body_transcriptions_v1_audio_transcriptions_post"]
+        fields = schema["properties"]
+    except (KeyError, TypeError):
+        raise RuntimeError("STT OpenAPI metadata is missing the transcription schema or its properties") from None
+    require(isinstance(fields, dict), "STT transcription properties must be an object")
+    required = schema.get("required", [])
+    require(isinstance(required, list) and "file" in required and "file" in fields,
+            "STT file upload contract changed")
+    model = fields.get("model")
+    require(isinstance(model, dict) and model.get("default") == "whisper-1", "STT model default changed")
+    require("language" in fields, "STT language contract changed")
+    fetch_json(root + "/health")
+    print("FASTER_WHISPER_METADATA PASS multipart file/model/language, default whisper-1")
+
+
 def main():
-    gateway = local_url(os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1"), "LITELLM_BASE_URL")
+    gateway = service_root("LITELLM_BASE_URL", "http://127.0.0.1:8000/v1") + "/v1"
     role = model_slug(os.getenv("LITELLM_MODEL", "flash-lite"))
     published = fetch_json(gateway + "/models")
     require(any(x.get("id") == role for x in published.get("data", [])),
@@ -153,23 +184,28 @@ def main():
     for warning in route_warnings(detail, context_limit=int(os.getenv("LLM_CONTEXT_TOKENS", "8192"))):
         print(warning)
 
-    stt = fetch_json("http://127.0.0.1:9002/openapi.json")
-    props = stt["components"]["schemas"]["Body_transcriptions_v1_audio_transcriptions_post"]
-    p_fields = props["properties"]
-    require("file" in p_fields and "file" in props.get("required", []), "STT file upload contract changed")
-    require("model" in p_fields and p_fields["model"].get("default") == "whisper-1", "STT model default changed")
-    require("language" in p_fields, "STT language contract changed")
-    fetch_json("http://127.0.0.1:9002/health")
-    print("FASTER_WHISPER_METADATA PASS multipart file/model/language, default whisper-1")
-    tts = fetch_json("http://127.0.0.1:18081/v1/models").get("data", [])
-    require(any(x.get("id") == "qwen3-vd" for x in tts), "Qwen3 TTS model unavailable")
-    instances = fetch_json("http://127.0.0.1:18081/api/instances")
-    require(len(instances) == 1 and instances[0].get("status") == "READY" and
-            instances[0].get("modelId") == "qwen3_tts_voicedesign", "Qwen3 TTS not READY")
-    print("QWEN_VOICEDESIGN_METADATA PASS qwen3-vd READY")
+    stt_root = service_root("STT_BASE_URL", "http://127.0.0.1:18083/v1")
+    stt_model = os.getenv("STT_MODEL", "nemotron-asr").strip()
+    if stt_model == "whisper-1":
+        check_whisper(stt_root)
+    else:
+        check_advertised(stt_root, stt_model, "STT")
+        print(f"STT_METADATA PASS advertised={stt_model}")
+
+    tts_root = service_root("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1")
+    tts_model = os.getenv("TTS_MODEL", "qwen3-vd").strip()
+    check_advertised(tts_root, tts_model, "TTS")
+    if tts_model == "qwen3-vd":
+        instances = fetch_json(tts_root + "/api/instances")
+        require(len(instances) == 1 and instances[0].get("status") == "READY" and
+                instances[0].get("modelId") == "qwen3_tts_voicedesign", "Qwen3 TTS not READY")
+        print("QWEN_VOICEDESIGN_METADATA PASS qwen3-vd READY")
+    else:
+        print(f"TTS_METADATA PASS advertised={tts_model}")
     print("AUTH_HOLD: LiteLLM POST chat authentication not verified via GET-only checks")
     print("P1_INFERENCE NO-GO until billing, auth and bounded real-test approval gates pass")
 
 
 if __name__ == "__main__":
+    load_dotenv(override=False)
     main()
