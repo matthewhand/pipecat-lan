@@ -24,7 +24,8 @@ function browser(grant, options = {}) {
   audio.pause = () => {};
   audio.play = async () => { if (options.blockPlayback) throw Error("Blocked"); };
   elements.get("#play").hidden = true;
-  let peer, deadline;
+  let peer, nextTimer = 1;
+  const deadlines = new Map();
   const offers = [], sent = [], constraints = [];
   class MockPeer extends EventTarget {
     constructor() {
@@ -49,7 +50,12 @@ function browser(grant, options = {}) {
     RTCPeerConnection: MockPeer, AbortController,
     MediaStream: class {constructor(tracks) { this.tracks = tracks; }},
     crypto: {randomUUID: () => "session-id"},
-    setTimeout: cb => { deadline = cb; return 1; }, clearTimeout: () => {},
+    setTimeout: callback => {
+      const id = nextTimer++;
+      deadlines.set(id, callback);
+      return id;
+    },
+    clearTimeout: id => deadlines.delete(id),
     setInterval: () => 1, clearInterval: () => {},
     fetch: async (url, init) => {
       offers.push({url, init});
@@ -58,17 +64,29 @@ function browser(grant, options = {}) {
   });
   return {window, elements, offers, sent, constraints, get peer() {return peer;},
     click: selector => elements.get(selector).dispatchEvent(new Event("click")),
-    timeout: () => deadline(), status: () => elements.get("#status").textContent};
+    pendingDeadlines: () => deadlines.size,
+    timeout: () => {
+      assert.equal(deadlines.size, 1);
+      const [id, callback] = deadlines.entries().next().value;
+      deadlines.delete(id);
+      callback();
+    },
+    status: () => elements.get("#status").textContent};
 }
 
 test("late microphone permission is released without disturbing a subsequent session", async () => {
   const old = deferred(), first = microphone(), second = microphone();
   let attempts = 0;
   const ui = browser(() => ++attempts === 1 ? old.promise : Promise.resolve(second));
+  ui.window.dispatchEvent(new Event("pagehide"));
   assert.equal(attempts, 0);
+  assert.equal(ui.pendingDeadlines(), 0);
   ui.click("#connect");
+  assert.equal(ui.pendingDeadlines(), 1);
   ui.click("#connect");
+  assert.equal(ui.pendingDeadlines(), 0);
   ui.click("#connect");
+  assert.equal(ui.pendingDeadlines(), 1);
   await settle();
   old.resolve(first);
   await settle();
@@ -81,6 +99,7 @@ test("late microphone permission is released without disturbing a subsequent ses
   assert.ok(ui.constraints.every(c => c.audio && !c.video));
   ui.window.dispatchEvent(new Event("pagehide"));
   assert.equal(second.track.stopped, true);
+  assert.equal(ui.pendingDeadlines(), 0);
   assert.equal(ui.peer.closed, true);
 });
 
@@ -115,6 +134,7 @@ test("matching RTVI acknowledgement, remote audio and autoplay recovery", async 
   assert.match(ui.status(), /Waiting for the assistant/);
   ack(hello.id);
   assert.equal(ui.status(), "Ready to talk");
+  assert.equal(ui.pendingDeadlines(), 0);
   const received = {kind: "audio"};
   ui.peer.ontrack({track: received});
   await settle();
