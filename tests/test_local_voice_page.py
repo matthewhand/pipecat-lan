@@ -18,6 +18,21 @@ def test_recovery_evidence_guide_links_to_synthetic_receipt():
     assert (ROOT / "docs" / receipt).is_file()
 
 
+def test_recovery_evidence_template_defaults_to_not_run():
+    guide = (ROOT / "docs/BROWSER-RECOVERY-EVIDENCE.md").read_text(encoding="utf-8")
+    _, _, section = guide.partition("## Copyable recovery template\n")
+    _, fence, block = section.partition("```text\n")
+    assert fence
+    lines = block.split("```", 1)[0].splitlines()
+    assert "Source revision: <revision>" in lines
+    assert "Browser family and major version or fixture: <browser or fixture>" in lines
+    assert "Evidence type: <synthetic or approved live observation>" in lines
+    outcomes = lines[3:]
+    assert outcomes
+    assert all(line.endswith(": not_run") for line in outcomes if line)
+    assert sum(line.endswith(": not_run") for line in outcomes) >= 3
+
+
 def test_readme_roadmap_marks_mocked_first_run_receipt_complete():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     _, _, roadmap = readme.partition("## Roadmap and handoff\n")
