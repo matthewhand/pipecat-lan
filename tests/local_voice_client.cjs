@@ -378,3 +378,12 @@ test("peer failure after ready shows connection loss and tears down the session"
     assert.equal(ui.status(), "Connection lost. Connect to try again.");
   });
 });
+
+test("fatal assistant error after ready shows retry guidance and tears down the session", async () => {
+  await firstRun(ui => {
+    assert.equal(ui.status(), "Ready to talk");
+    const {label} = JSON.parse(ui.sent[0]);
+    ui.peer.channel.onmessage({data: JSON.stringify({label, type: "error", data: {fatal: true}})});
+    assert.equal(ui.status(), "The assistant could not continue. Connect to try again.");
+  });
+});
