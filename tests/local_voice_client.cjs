@@ -387,3 +387,24 @@ test("fatal assistant error after ready shows retry guidance and tears down the 
     assert.equal(ui.status(), "The assistant could not continue. Connect to try again.");
   });
 });
+
+test("nonfatal assistant error leaves the ready session active until disconnect", async () => {
+  await firstRun((ui, track) => {
+    const {label} = JSON.parse(ui.sent[0]);
+    const reply = ui.elements.get("#reply");
+    const stream = reply.srcObject;
+    ui.peer.channel.onmessage({data: JSON.stringify({label, type: "error", data: {fatal: false}})});
+
+    assert.equal(ui.status(), "Ready to talk");
+    assert.equal(ui.elements.get("#connect").textContent, "Disconnect");
+    assert.equal(track.stopped, false);
+    assert.notEqual(ui.peer.closed, true);
+    assert.equal(ui.peer.connectionState, "connected");
+    assert.equal(ui.peer.channel.readyState, "open");
+    assert.equal(reply.srcObject, stream);
+    assert.equal(ui.offers[0].init.signal.aborted, false);
+
+    ui.click("#connect");
+    assert.equal(ui.status(), "Disconnected");
+  });
+});
