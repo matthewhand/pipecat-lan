@@ -4,6 +4,11 @@ Recorded evidence: 2026-10-26. Consolidated from local records only;
 no live probes, model calls, credentials or speech content are used.
 Physical acceptance remains a separate exercise.
 
+This is a historical snapshot. For newer source verification see the
+[3 December owner-gate receipt](receipts/ming-owner-gate-20261203.json):
+526 offline Python tests and 4 Node browser lifecycle cases, source
+verification only. It records no deployment and no physical spoken turn.
+
 ## Source identity
 - State: drift
 - Compared fields: source_commit, image_id, loaded_source_matches

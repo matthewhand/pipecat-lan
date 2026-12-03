@@ -12,7 +12,7 @@ The [Ming live-profile source and operator checklist](docs/MING_LIVE_20261203.md
 
 ![Pipecat LAN local voice page showing Ready to talk and a Disconnect button](docs/media/local-voice-ready.png)
 
-Chromium reached **Ready to talk** on `/local/` using a fake microphone and an isolated loopback session. The browser exchanged audio packets in both directions. Physical microphone, speaker and spoken-reply acceptance remain open.
+Chromium reached **Ready to talk** on `/local/` in an isolated loopback session with a fake microphone. This is a synthetic UI receipt only: `docs/media/local-voice-ready.png` shows the state and Disconnect control; no committed receipt proves bidirectional audio packets or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan-private/issues/23), [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53)).
 
 [Earlier Firefox recording of the upstream Playground connecting and disconnecting](docs/media/playground-session.gif). The Playground is available separately at `/client/`.
 
@@ -115,13 +115,13 @@ worker recovery and the separate ZONOS3 profile. To restore Pipecat's
 previous `tiny` settings, run
 `/home/matthewh/dev/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
 
-## Live status (2026-10-26)
+## Historical live status (2026-10-26)
 
-The buffered TTS lifecycle is fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. All 72 offline tests pass, and runtime source hashes match the deployed container.
+The buffered TTS lifecycle was fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. These results and the matching runtime source hashes describe the 2026-10-26 container only. Current offline receipts record **526 passed / 0 failed / 0 skipped** Python tests plus **4 Node browser lifecycle cases** ([3 December source receipt](docs/receipts/ming-owner-gate-20261203.json)); the [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) is still `0db1c2b`.
 
 See the [historical status snapshot](docs/archive/TODO-CURRENT-STATUS.md), [validation and model/timing evidence](docs/archive/VALIDATION-2026-10-26.md), and [operations baseline](docs/archive/OPS-2026-10-25.md). For source layout and verification, see [the contributor guide](AGENTS.md).
 
-The endpoint is http://10.0.0.30:8186/client/, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve is still disabled pending owner sign-in. Physical browser/phone microphone acceptance remains untested.
+The supported first-run browser entry point is [`/local/`](http://127.0.0.1:18186/local/) on the development runner. The Ubuntu-Max LAN service binds `10.0.0.30:8186`; its legacy upstream Playground remains at `/client/`, intentionally unauthenticated HTTP on the trusted LAN by owner request. Tailscale Serve is still disabled pending owner sign-in. Physical browser/phone microphone acceptance remains untested.
 
 ## Opt-in ZONOS3 speech
 
@@ -355,3 +355,16 @@ This is a source-only contract. Runtime speech, recovered backends and the effec
 ### Voice pipeline discovery
 
 `GET /v1/voice/pipelines` lists the configured voice pipeline and marks the active entry. Version 1 publishes the STT, LLM and TTS aliases. It makes no provider requests. Check `GET /status` separately for WebRTC support. The catalog describes configuration; a spoken turn is the end-to-end check. The owner-gated Ming browser profile does not expose discovery.
+
+## Roadmap and handoff
+
+Owner-gated items stay open; none of these entries claim a physical spoken turn. Each linked issue carries scope, acceptance criteria and execution boundaries.
+
+- [ ] **Physical microphone + speaker acceptance for `/local/`** — [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53), tied to the still-open [#23](https://github.com/matthewhand/pipecat-lan-private/issues/23). Record source commit/image, real browser and devices, spoken input → transcript, audible reply from the physical speaker, reconnect, and the LAN/rollback decision. Only the owner closes #23.
+- [ ] **Reproducible synthetic Chromium first-run receipt** — [#56](https://github.com/matthewhand/pipecat-lan-private/issues/56). Make the fake-mic packet claim auditable with a labelled offline receipt or remove the claim. This is synthetic evidence, not physical acceptance.
+- [x] **Refresh README status and add this roadmap** — [#54](https://github.com/matthewhand/pipecat-lan-private/issues/54). Docs-only: historical counts are dated, the preview caption is labelled synthetic, `/local/` vs `/client/` is clarified, and `docs/DEPLOYMENT-RECEIPT.md` points to the newer receipt.
+- [ ] **Confirm LiteLLM group routing and cost before live inference** — [#55](https://github.com/matthewhand/pipecat-lan-private/issues/55). `docs/LOCAL-MODEL-PROFILE.md` measured `flash-lite` at 1.015–1.067 s (sub-second target missed); a loopback gateway can still route to paid providers. No model call or spend change before owner sign-off.
+- [ ] **Header authentication for raw-PCM ingress** — [#51](https://github.com/matthewhand/pipecat-lan-private/issues/51). Source and bounded offline fixtures only: header-only Bearer contract, fail-closed validation, rotation/revocation and redaction, narrow route allowlist, no URL secret, no `/start` bootstrap. Do not activate credentials or expose an authenticated route through deployment.
+- [ ] **Ming owner-gated live profile** — [operator checklist](docs/MING_LIVE_20261203.md) and [source receipt](docs/receipts/ming-owner-gate-20261203.json). Source preparation only; runtime acceptance and hardware evidence are separate.
+
+Boundaries for every open item: no live inference, physical microphone or speaker, credential activation, auth changes on a running service, spend-affecting changes, LAN cutover, or restart of shared services without explicit owner approval. Keep the native Ming runtime and native artifacts out of these tasks.
