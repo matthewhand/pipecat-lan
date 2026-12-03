@@ -107,6 +107,46 @@ test("late microphone permission is released without disturbing a subsequent ses
   assert.equal(ui.peer.closed, true);
 });
 
+test("microphone permission denial sends no offer and allows a clean retry", async () => {
+  const mic = microphone();
+  let attempts = 0;
+  const ui = browser(async () => {
+    if (++attempts === 1) throw new DOMException("Permission denied", "NotAllowedError");
+    return mic;
+  });
+  const connect = ui.elements.get("#connect");
+  ui.click("#connect");
+  await settle();
+  assert.match(ui.status(), /^Microphone access was denied\./);
+  assert.equal(connect.textContent, "Connect");
+  assert.equal(ui.offers.length, 0);
+  assert.equal(ui.peer, undefined);
+  assert.equal(ui.pendingDeadlines(), 0);
+
+  ui.click("#connect");
+  await settle();
+  assert.equal(attempts, 2);
+  assert.equal(ui.offers.length, 1);
+  const {url, init} = ui.offers[0];
+  assert.equal(url, "/api/offer");
+  assert.equal(init.method, "POST");
+  ui.peer.channel.onopen();
+  const {label, id, type} = JSON.parse(ui.sent[0]);
+  assert.equal(type, "client-ready");
+  ui.peer.channel.onmessage({data: JSON.stringify({type: "bot-ready", label, id})});
+  assert.equal(ui.status(), "Ready to talk");
+  assert.equal(mic.track.stopped, false);
+
+  ui.click("#connect");
+  assert.equal(ui.status(), "Disconnected");
+  assert.equal(connect.textContent, "Connect");
+  assert.equal(mic.track.stopped, true);
+  assert.equal(ui.peer.closed, true);
+  assert.equal(ui.peer.channel.readyState, "closed");
+  assert.equal(init.signal.aborted, true);
+  assert.equal(ui.pendingDeadlines(), 0);
+});
+
 test("ICE timeout releases the microphone and prevents a late offer", async () => {
   const mic = microphone(), ui = browser(async () => mic, {ice: "gathering"});
   ui.click("#connect");
