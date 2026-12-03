@@ -368,3 +368,13 @@ test("microphone ending after ready shows disconnection and tears down the sessi
     assert.equal(ui.pendingDeadlines(), 0);
   });
 });
+
+test("peer failure after ready shows connection loss and tears down the session", async () => {
+  await firstRun(ui => {
+    assert.equal(ui.status(), "Ready to talk");
+    assert.equal(ui.peer.connectionState, "connected");
+    ui.peer.connectionState = "failed";
+    ui.peer.onconnectionstatechange();
+    assert.equal(ui.status(), "Connection lost. Connect to try again.");
+  });
+});
