@@ -245,6 +245,15 @@ def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
         first, second = FakeSocket(), FakeSocket()
         sockets = iter((first, second))
         reads = asyncio.Queue()
+        keepalives = asyncio.Queue()
+        stopped = []
+
+        async def app_pinger(ws, interval):
+            keepalives.put_nowait((ws, interval))
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.append(ws)
 
         @asynccontextmanager
         async def connect(*args, **kwargs):
@@ -257,6 +266,7 @@ def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
 
         monkeypatch.setattr(raw_ws_client.websockets, "connect", connect)
         monkeypatch.setattr(raw_ws_client, "_read_stdin", read_stdin)
+        monkeypatch.setattr(raw_ws_client, "_app_pinger", app_pinger)
         task = asyncio.create_task(raw_ws_client.run_stdin("ws://fixture", reconnect=True))
         try:
             assert json.loads(await first.sent.get())["type"] == "hello"
@@ -264,8 +274,10 @@ def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
             (await reads.get()).set_result(b"before-ready")
             pending = await reads.get()
             assert first.sent.empty()
-            first.incoming.put_nowait('{"type":"ready"}')
+            assert keepalives.empty()
+            first.incoming.put_nowait('{"type":"ready","ping_interval_s":2}')
             await first.reading.get()
+            assert await keepalives.get() == (first, 2)
             pending.set_result(b"read-started-before-ready")
             (await reads.get()).set_result(b"fresh-first")
             pending = await reads.get()
@@ -275,8 +287,11 @@ def test_stdin_drops_capture_from_before_ready_and_previous_socket(monkeypatch):
             assert json.loads(await second.sent.get())["type"] == "hello"
             await second.reading.get()
             assert second.sent.empty()
+            assert stopped == [first]
+            assert keepalives.empty()
             second.incoming.put_nowait('{"type":"ready"}')
             await second.reading.get()
+            assert await keepalives.get() == (second, raw_ws_client.PING_SECONDS)
             pending.set_result(b"read-started-on-first-socket")
             (await reads.get()).set_result(b"fresh-second")
             pending = await reads.get()
