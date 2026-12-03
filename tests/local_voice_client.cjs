@@ -65,7 +65,7 @@ function browser(grant, options = {}) {
       const status = options.offerStatuses?.[offers.length] ?? 200;
       offers.push({url, init});
       if (status !== 200) return {ok: false, status};
-      return {ok: true, json: async () => ({type: "answer", sdp: "fixture-answer"})};
+      return {ok: true, json: async () => options.offerAnswer ?? {type: "answer", sdp: "fixture-answer"}};
     },
   });
   return {window, elements, offers, sent, constraints, get peer() {return peer;},
@@ -190,6 +190,27 @@ test("rejected WebRTC offer cleans up and allows a fresh connection", async () =
   assert.equal(ui.peer.closed, true);
   assert.equal(ui.pendingDeadlines(), 0);
 });
+
+for (const [label, offerAnswer] of [
+  ["wrong type", {type: "offer", sdp: "fixture-answer"}],
+  ["missing SDP", {type: "answer"}],
+]) {
+  test(`malformed WebRTC answer (${label}) is rejected and cleaned up`, async () => {
+    const mic = microphone(), ui = browser(async () => mic, {offerAnswer});
+    ui.click("#connect");
+    await settle();
+
+    assert.equal(ui.offers.length, 1);
+    assert.equal(ui.status(), "The server returned an invalid session description.");
+    assert.equal(ui.elements.get("#connect").textContent, "Connect");
+    assert.equal(ui.peer.answer, undefined);
+    assert.equal(ui.peer.closed, true);
+    assert.equal(ui.peer.channel.readyState, "closed");
+    assert.equal(mic.track.stopped, true);
+    assert.equal(ui.offers[0].init.signal.aborted, true);
+    assert.equal(ui.pendingDeadlines(), 0);
+  });
+}
 
 test("ICE timeout releases the microphone and prevents a late offer", async () => {
   const mic = microphone(), ui = browser(async () => mic, {ice: "gathering"});
