@@ -62,7 +62,9 @@ function browser(grant, options = {}) {
     clearTimeout: id => deadlines.delete(id),
     setInterval: () => 1, clearInterval: () => {},
     fetch: async (url, init) => {
+      const status = options.offerStatuses?.[offers.length] ?? 200;
       offers.push({url, init});
+      if (status !== 200) return {ok: false, status};
       return {ok: true, json: async () => ({type: "answer", sdp: "fixture-answer"})};
     },
   });
@@ -144,6 +146,48 @@ test("microphone permission denial sends no offer and allows a clean retry", asy
   assert.equal(ui.peer.closed, true);
   assert.equal(ui.peer.channel.readyState, "closed");
   assert.equal(init.signal.aborted, true);
+  assert.equal(ui.pendingDeadlines(), 0);
+});
+
+test("rejected WebRTC offer cleans up and allows a fresh connection", async () => {
+  const first = microphone(), second = microphone();
+  const inputs = [first, second];
+  const ui = browser(async () => inputs.shift(), {offerStatuses: [503, 200]});
+  const connect = ui.elements.get("#connect");
+
+  ui.click("#connect");
+  await settle();
+  assert.equal(ui.offers.length, 1);
+  const rejected = ui.offers[0];
+  assert.equal(rejected.url, "/api/offer");
+  assert.equal(rejected.init.method, "POST");
+  assert.equal(ui.status(), "The server declined the connection (HTTP 503).");
+  assert.equal(connect.textContent, "Connect");
+  const rejectedPeer = ui.peer;
+  assert.equal(rejectedPeer.answer, undefined);
+  assert.equal(rejectedPeer.closed, true);
+  assert.equal(rejectedPeer.channel.readyState, "closed");
+  assert.equal(first.track.stopped, true);
+  assert.equal(rejected.init.signal.aborted, true);
+  assert.equal(ui.pendingDeadlines(), 0);
+
+  ui.click("#connect");
+  await settle();
+  assert.equal(ui.offers.length, 2);
+  assert.equal(ui.offers[1].url, "/api/offer");
+  assert.notEqual(ui.peer, rejectedPeer);
+  assert.equal(ui.peer.answer.type, "answer");
+  assert.equal(second.track.stopped, false);
+  assert.equal(connect.textContent, "Disconnect");
+  ui.peer.channel.onopen();
+  const {label, id, type} = JSON.parse(ui.sent[0]);
+  assert.equal(type, "client-ready");
+  ui.peer.channel.onmessage({data: JSON.stringify({type: "bot-ready", label, id})});
+  assert.equal(ui.status(), "Ready to talk");
+
+  ui.click("#connect");
+  assert.equal(second.track.stopped, true);
+  assert.equal(ui.peer.closed, true);
   assert.equal(ui.pendingDeadlines(), 0);
 });
 
