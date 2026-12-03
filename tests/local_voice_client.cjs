@@ -149,6 +149,19 @@ test("microphone permission denial sends no offer and allows a clean retry", asy
   assert.equal(ui.pendingDeadlines(), 0);
 });
 
+test("missing microphone shows how to recover without sending an offer", async () => {
+  const ui = browser(async () => { throw new DOMException("Device not found", "NotFoundError"); });
+  ui.click("#connect");
+  assert.equal(ui.pendingDeadlines(), 1);
+  await settle();
+
+  assert.equal(ui.status(), "No microphone found. Attach one and connect again.");
+  assert.equal(ui.elements.get("#connect").textContent, "Connect");
+  assert.equal(ui.pendingDeadlines(), 0);
+  assert.equal(ui.peer, undefined);
+  assert.equal(ui.offers.length, 0);
+});
+
 test("rejected WebRTC offer cleans up and allows a fresh connection", async () => {
   const first = microphone(), second = microphone();
   const inputs = [first, second];
