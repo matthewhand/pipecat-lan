@@ -1,4 +1,4 @@
-const test = require("node:test");
+const test = require.main === module ? require("node:test") : () => {};
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
@@ -35,7 +35,10 @@ function browser(grant, options = {}) {
       this.iceGatheringState = options.ice || "complete";
     }
     createDataChannel() {
-      this.channel = {readyState: "open", send: msg => sent.push(msg), close: () => {}};
+      this.channel = {
+        readyState: "open", send: msg => sent.push(msg),
+        close() { this.readyState = "closed"; },
+      };
       return this.channel;
     }
     addTrack() {}
@@ -135,11 +138,21 @@ test("signalling stays under the served root or proxy prefix", async () => {
   }
 });
 
-test("matching RTVI acknowledgement, remote audio and autoplay recovery", async () => {
+async function firstRun(disconnect) {
   const mic = microphone(), options = {blockPlayback: true};
-  const ui = browser(async () => mic, options);
+  const permission = deferred();
+  const ui = browser(() => permission.promise, options);
+  const statuses = [];
   ui.click("#connect");
+  statuses.push(ui.status());
+  permission.resolve(mic);
   await settle();
+  statuses.push(ui.status());
+  assert.equal(ui.offers.length, 1);
+  const {url, init} = ui.offers[0];
+  assert.equal(url, "/api/offer");
+  assert.equal(init.method, "POST");
+  assert.equal(init.mode, "same-origin");
   ui.peer.connectionState = "connected";
   ui.peer.onconnectionstatechange();
   assert.match(ui.status(), /Waiting for the assistant/);
@@ -151,7 +164,8 @@ test("matching RTVI acknowledgement, remote audio and autoplay recovery", async 
   ack("old");
   assert.match(ui.status(), /Waiting for the assistant/);
   ack(hello.id);
-  assert.equal(ui.status(), "Ready to talk");
+  statuses.push(ui.status());
+  assert.deepEqual(statuses, ["Waiting for microphone permission…", "Connecting…", "Ready to talk"]);
   assert.equal(ui.pendingDeadlines(), 0);
   const received = {kind: "audio"};
   ui.peer.ontrack({track: received});
@@ -162,8 +176,38 @@ test("matching RTVI acknowledgement, remote audio and autoplay recovery", async 
   ui.click("#play");
   await settle();
   assert.equal(ui.elements.get("#play").hidden, true);
-  ui.peer.channel.onerror();
-  assert.equal(ui.elements.get("#reply").srcObject, null);
-  assert.equal(mic.track.stopped, true);
-  assert.equal(ui.elements.get("#connect").textContent, "Connect");
+  disconnect(ui);
+  const teardown = {
+    microphone_stopped: mic.track.stopped,
+    peer_closed: ui.peer.closed,
+    control_channel_closed: ui.peer.channel.readyState === "closed",
+    reply_cleared: ui.elements.get("#reply").srcObject === null,
+    offer_signal_aborted: init.signal.aborted,
+    connect_reset: ui.elements.get("#connect").textContent === "Connect",
+  };
+  for (const [check, result] of Object.entries(teardown)) assert.equal(result, true, check);
+  return {
+    statuses,
+    offer: {method: init.method, path: url},
+    rtvi: {client: hello.type, server: "bot-ready", matching_id_required: true},
+    remote_audio_track_attached: true,
+    autoplay_recovered_via: "#play",
+    teardown,
+  };
+}
+
+async function firstRunReceipt() {
+  return {
+    evidence: "synthetic_fake_microphone",
+    harness: "Node VM with mocked DOM, microphone, peer, and fetch; no Chromium, sockets, or media packets",
+    disconnect: await firstRun(ui => ui.click("#connect")),
+    pagehide: await firstRun(ui => ui.window.dispatchEvent(new Event("pagehide"))),
+  };
+}
+
+module.exports = {firstRunReceipt};
+
+test("matching RTVI acknowledgement, remote audio and autoplay recovery", async () => {
+  await firstRunReceipt();
+  await firstRun(ui => ui.peer.channel.onerror());
 });

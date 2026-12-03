@@ -12,7 +12,9 @@ The [Ming live-profile source and operator checklist](docs/MING_LIVE_20261203.md
 
 ![Pipecat LAN local voice page showing Ready to talk and a Disconnect button](docs/media/local-voice-ready.png)
 
-Chromium reached **Ready to talk** on `/local/` in an isolated loopback session with a fake microphone. This is a synthetic UI receipt only: `docs/media/local-voice-ready.png` shows the state and Disconnect control; no committed receipt proves bidirectional audio packets or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan-private/issues/23), [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53)).
+Historical `synthetic_fake_microphone` screenshot: Chromium reached **Ready to talk** on `/local/` in an isolated loopback session. The separate [reproducible synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page JavaScript with mocked browser APIs in Node. It checks the status transitions, offer target, matching ready acknowledgement, reply-track handling, autoplay recovery and teardown. It does not replay Chromium or verify audio packets, audible playback or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan-private/issues/23), [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53)).
+
+Regenerate the receipt offline from the repository root with `node scripts/local_voice_receipt.cjs > docs/receipts/local-voice-first-run.json`.
 
 [Earlier Firefox recording of the upstream Playground connecting and disconnecting](docs/media/playground-session.gif). The Playground is available separately at `/client/`.
 
