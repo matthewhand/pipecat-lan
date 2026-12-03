@@ -309,6 +309,10 @@ Server → client events, sent unprompted:
   than sending audio before `ready`.
 - Admission is a raw-WS control handshake for cooperating clients, not
   authentication or a server-side gate on binary audio. It does not apply to WebRTC.
+- An opt-in, source-only [header authentication profile](docs/RAW-WS-AUTH.md)
+  (#51) adds a header-only Bearer gate before WebSocket acceptance. It is off
+  by default, is not enabled in any Compose profile, and does not change the
+  unauthenticated trusted-LAN behaviour or activate a TLS route.
 
 ### Reference client
 
@@ -364,7 +368,7 @@ Owner-gated items stay open; none of these entries claim a physical spoken turn.
 - [ ] **Reproducible synthetic Chromium first-run receipt** — [#56](https://github.com/matthewhand/pipecat-lan-private/issues/56). Make the fake-mic packet claim auditable with a labelled offline receipt or remove the claim. This is synthetic evidence, not physical acceptance.
 - [x] **Refresh README status and add this roadmap** — [#54](https://github.com/matthewhand/pipecat-lan-private/issues/54). Docs-only: historical counts are dated, the preview caption is labelled synthetic, `/local/` vs `/client/` is clarified, and `docs/DEPLOYMENT-RECEIPT.md` points to the newer receipt.
 - [ ] **Confirm LiteLLM group routing and cost before live inference** — [#55](https://github.com/matthewhand/pipecat-lan-private/issues/55). `docs/LOCAL-MODEL-PROFILE.md` measured `flash-lite` at 1.015–1.067 s (sub-second target missed); a loopback gateway can still route to paid providers. No model call or spend change before owner sign-off.
-- [ ] **Header authentication for raw-PCM ingress** — [#51](https://github.com/matthewhand/pipecat-lan-private/issues/51). Source and bounded offline fixtures only: header-only Bearer contract, fail-closed validation, rotation/revocation and redaction, narrow route allowlist, no URL secret, no `/start` bootstrap. Do not activate credentials or expose an authenticated route through deployment.
+- [x] **Header authentication for raw-PCM ingress** — [#51](https://github.com/matthewhand/pipecat-lan-private/issues/51). Source and bounded offline fixtures only: header-only Bearer contract, fail-closed validation, rotation/revocation and redaction, narrow route allowlist, no URL secret, no `/start` bootstrap. Do not activate credentials or expose an authenticated route through deployment.
 - [ ] **Ming owner-gated live profile** — [operator checklist](docs/MING_LIVE_20261203.md) and [source receipt](docs/receipts/ming-owner-gate-20261203.json). Source preparation only; runtime acceptance and hardware evidence are separate.
 
 Boundaries for every open item: no live inference, physical microphone or speaker, credential activation, auth changes on a running service, spend-affecting changes, LAN cutover, or restart of shared services without explicit owner approval. Keep the native Ming runtime and native artifacts out of these tasks.

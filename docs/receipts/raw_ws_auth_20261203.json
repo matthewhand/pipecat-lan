@@ -1,0 +1,33 @@
+{
+  "schema": "raw-ws-auth-source-verification-v1",
+  "issue": 51,
+  "base_commit": "4e68e8bef818b6cae4c3e060abc1d24e489ea157",
+  "source_sha256": {
+    "Dockerfile": "9cbdd728f14ecdc8c0b7c3ca582c0e6d6039defaf45f9884d9f80fa76f51c498",
+    "Dockerfile.ming-offline": "66f3a87936ae3875491c253ce20236dea4d77c084be32b13caa939cb5fd86e9c",
+    "README.md": "f1d6100500d0bcacd5a6785ed8404a207da699089845ddad3b4409afa6f9a207",
+    "bot.py": "71f8dce4d3a6ca48ea97ecbcbf1ffd408e972402b1a9ba9020e1cbd68a7751aa",
+    "docs/RAW-WS-AUTH.md": "4cb4780544de500920dfdf8e87ae1f202b6ac1d6b11c71f15be885429662b6bc",
+    "raw_ws_auth.py": "19fa643dbb308f481a224a664954f3a187026d48189bdddf436d0f18d06d5e5d",
+    "requirements.lock.txt": "fb9a1b2c96157cc4f7729d63b09aeb0311c4d6499111e5c9b0cd5a2c39821e87",
+    "tests/test_raw_ws_auth.py": "94057b2c319e30d78ea5d35228fb2996c4ef50e2270e79dc0a0c790099cbf693"
+  },
+  "tests": {
+    "python": "3.12.3",
+    "pipecat_ai": "1.14.0",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 OPENAI_API_KEY=offline-fixture-unused .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_raw_ws_auth.py tests/test_raw_ws_transport.py tests/test_raw_ws_client.py tests/test_lan_auth_doc.py tests/test_owner_access.py tests/test_ming_local_runtime.py tests/test_deploy_config.py",
+    "passed": 223,
+    "failed": 0,
+    "skipped": 0,
+    "warnings": ["audioop deprecation", "Pipecat AudioContextTTSService deprecation"],
+    "red_phase": "Runner startup rejected normalized MoQ defaults; the Ming offline Dockerfile did not copy the new module.",
+    "compatibility": "Synthetic protocol-1 transport/client and Ming owner gate regression tests, Docker COPY lists, pinned runner routes through the bot.py entry point with Uvicorn and the bot stubbed.",
+    "not_run": ["Docker build", "live Uvicorn or WSS handshake", "physical audio", "provider inference"]
+  },
+  "independent_review": {
+    "method": "Read-only comparison of the worktree against the pinned runner by a separate reviewer before final hardening.",
+    "findings_addressed": ["Move the gate outside FastAPI instrumentation and disable SDK auto-configuration", "Require exact query-free HTTP GET routes", "Document the supported launcher and health-probe limitation"]
+  },
+  "owner_activation": ["Trusted WSS ingress with certificate and hostname verification", "Restrict direct backend access and redact request URLs and authorization at the proxy", "Provision an external owned 0600 credential and a rotation/revocation process", "Use credential-aware health probes and separately approve real device and LAN acceptance under #23"],
+  "cleanup": "No listener, service, container, provisioned credential, or installed dependency was created. The isolated tests used pytest-managed temporary synthetic fixture files."
+}
