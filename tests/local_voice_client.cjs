@@ -239,6 +239,35 @@ test("ICE timeout releases the microphone and prevents a late offer", async () =
   assert.match(ui.status(), /timed out/);
 });
 
+test("connected peer times out without a matching bot-ready acknowledgement", async () => {
+  const mic = microphone(), ui = browser(async () => mic);
+  ui.click("#connect");
+  await settle();
+
+  assert.equal(ui.offers.length, 1);
+  const {init} = ui.offers[0];
+  const peer = ui.peer;
+  assert.equal(peer.answer.type, "answer");
+  peer.connectionState = "connected";
+  peer.onconnectionstatechange();
+  peer.channel.onopen();
+  const {type, label, id} = JSON.parse(ui.sent[0]);
+  assert.equal(type, "client-ready");
+  peer.channel.onmessage({data: JSON.stringify({type: "bot-ready", label, id: `${id}-stale`})});
+  assert.equal(ui.status(), "Peer connected. Waiting for the assistant…");
+  assert.equal(ui.pendingDeadlines(), 1);
+  assert.equal(init.signal.aborted, false);
+
+  ui.timeout();
+  assert.equal(ui.status(), "Connection timed out. Connect to try again.");
+  assert.equal(ui.elements.get("#connect").textContent, "Connect");
+  assert.equal(peer.closed, true);
+  assert.equal(peer.channel.readyState, "closed");
+  assert.equal(mic.track.stopped, true);
+  assert.equal(init.signal.aborted, true);
+  assert.equal(ui.pendingDeadlines(), 0);
+});
+
 test("signalling stays under the served root or proxy prefix", async () => {
   for (const [href, expected] of [
     ["https://voice.invalid/local/", "/api/offer"],
