@@ -1,0 +1,61 @@
+{
+  "evidence": "synthetic_fake_microphone",
+  "harness": "Node VM with mocked DOM, microphone, peer, and fetch; no Chromium, sockets, or media packets",
+  "disconnect": {
+    "statuses": [
+      "Waiting for microphone permission…",
+      "Connecting…",
+      "Ready to talk"
+    ],
+    "offer": {
+      "method": "POST",
+      "path": "/api/offer"
+    },
+    "rtvi": {
+      "client": "client-ready",
+      "server": "bot-ready",
+      "matching_id_required": true
+    },
+    "remote_audio_track_attached": true,
+    "autoplay_recovered_via": "#play",
+    "teardown": {
+      "microphone_stopped": true,
+      "peer_closed": true,
+      "control_channel_closed": true,
+      "reply_cleared": true,
+      "offer_signal_aborted": true,
+      "connect_reset": true
+    }
+  },
+  "pagehide": {
+    "statuses": [
+      "Waiting for microphone permission…",
+      "Connecting…",
+      "Ready to talk"
+    ],
+    "offer": {
+      "method": "POST",
+      "path": "/api/offer"
+    },
+    "rtvi": {
+      "client": "client-ready",
+      "server": "bot-ready",
+      "matching_id_required": true
+    },
+    "remote_audio_track_attached": true,
+    "autoplay_recovered_via": "#play",
+    "teardown": {
+      "microphone_stopped": true,
+      "peer_closed": true,
+      "control_channel_closed": true,
+      "reply_cleared": true,
+      "offer_signal_aborted": true,
+      "connect_reset": true
+    }
+  },
+  "source_sha256": {
+    "clients/local/voice.js": "f5f63b1ba5eb2fc1d9346ba2bd3f07c4f3116f294f2eb3a1d28d8a2240b9c80f",
+    "tests/local_voice_client.cjs": "abb09510381e33c13ddbf17e0461606eebe5ecb78a5da07f10aae9f2dfe1dbc3",
+    "scripts/local_voice_receipt.cjs": "dddfc05fe51a106ba11e75e04ceae9871435c2258957c51643773d6341bcd5c9"
+  }
+}

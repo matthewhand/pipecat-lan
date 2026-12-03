@@ -41,3 +41,8 @@ def test_browser_cancellation_and_playback_contracts():
         pytest.skip("JavaScript lifecycle fixtures require Node.js")
     subprocess.run([node, "--test", "tests/local_voice_client.cjs"], cwd=ROOT,
                    check=True, timeout=15)
+    generated = subprocess.check_output([node, "scripts/local_voice_receipt.cjs"],
+                                        cwd=ROOT, timeout=15)
+    assert generated == (ROOT / "docs/receipts/local-voice-first-run.json").read_bytes(), (
+        "Regenerate with node scripts/local_voice_receipt.cjs > docs/receipts/local-voice-first-run.json"
+    )
