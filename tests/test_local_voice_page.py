@@ -29,6 +29,16 @@ def test_readme_roadmap_marks_mocked_first_run_receipt_complete():
     assert "Neither verifies physical audio playback or a spoken turn" in entry
 
 
+def test_readme_distinguishes_historical_counts_from_current_verification():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    _, _, rest = readme.partition("## Historical live status (2026-10-26)\n")
+    status = rest.split("\n## ", 1)[0]
+    assert "[3 December 2026 source receipt](docs/receipts/ming-owner-gate-20261203.json)" in status
+    assert "historical offline snapshot" in status
+    assert "](#first-run-on-the-development-host)" in status
+    assert "not evidence of physical voice acceptance" in status
+
+
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
