@@ -39,6 +39,16 @@ def test_readme_distinguishes_historical_counts_from_current_verification():
     assert "not evidence of physical voice acceptance" in status
 
 
+def test_readme_documents_node_prerequisite_for_browser_checks():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    _, _, rest = readme.partition("## First run on the development host\n")
+    offline = rest.split("\n### ", 1)[0]
+    assert "node --version" in offline
+    assert "node --test tests/local_voice_client.cjs" in offline
+    assert "pytest skips the browser lifecycle and receipt check" in offline
+    assert "not evidence of live voice acceptance" in offline
+
+
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
