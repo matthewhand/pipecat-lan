@@ -168,7 +168,10 @@ if __name__ == "__main__":
     from owner_access import install_owner_gate
     app = runner.app
     from readiness import install_readiness
+    from voice_pipelines import install_voice_pipelines
+
     install_readiness(app)
+    install_voice_pipelines(app)
     app.mount("/local", StaticFiles(directory=Path(__file__).parent / "clients" / "local", html=True), name="local-voice")
     install_owner_gate(runner)
     runner.main()

@@ -351,3 +351,7 @@ Individual dependencies can be reported `available` after valid metadata. A mixe
 Each target has an isolated client, a two-second whole-probe deadline and a 64 KiB identity-encoded response limit. A process-local five-second cache and a single refresh allow concurrent polls without a request storm. A cold poll waits for that bounded batch. During a refresh of expired data, concurrent polls receive `stale` with no old dependency claims. Responses are marked `Cache-Control: no-store`.
 
 This is a source-only contract. Runtime speech, recovered backends and the effective gateway route require separate verification.
+
+### Voice pipeline discovery
+
+`GET /v1/voice/pipelines` lists the configured voice pipeline and marks the active entry. Version 1 publishes the STT, LLM and TTS aliases. It makes no provider requests. Check `GET /status` separately for WebRTC support. The catalog describes configuration; a spoken turn is the end-to-end check. The owner-gated Ming browser profile does not expose discovery.
