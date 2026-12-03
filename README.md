@@ -14,7 +14,15 @@ The [Ming live-profile source and operator checklist](docs/MING_LIVE_20261203.md
 
 Historical `synthetic_fake_microphone` screenshot: Chromium reached **Ready to talk** on `/local/` in an isolated loopback session. The separate [reproducible synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page JavaScript with mocked browser APIs in Node. It checks the status transitions, offer target, matching ready acknowledgement, reply-track handling, autoplay recovery and teardown. It does not replay Chromium or verify audio packets, audible playback or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan-private/issues/23), [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53)).
 
-Regenerate the receipt offline from the repository root with `node scripts/local_voice_receipt.cjs > docs/receipts/local-voice-first-run.json`. For permission, autoplay, and reconnect checks, use the [privacy-safe browser recovery guide](docs/BROWSER-RECOVERY-EVIDENCE.md).
+With Node.js on `PATH` and the [Python test environment](#first-run-on-the-development-host) set up, run this from the repository root to compare the generated receipt byte for byte without overwriting the committed file:
+
+```sh
+.venv/bin/python -m pytest -q -rs tests/test_local_voice_page.py::test_browser_cancellation_and_playback_contracts
+```
+
+A skip means the receipt was not verified. A pass verifies only the mocked fixture, not live voice acceptance. Regenerate only after an intentional change to the fixture or another source tracked by the receipt: `node scripts/local_voice_receipt.cjs > docs/receipts/local-voice-first-run.json`. Review the diff and rerun the check before committing.
+
+For permission, autoplay, and reconnect checks, use the [privacy-safe browser recovery guide](docs/BROWSER-RECOVERY-EVIDENCE.md).
 
 [Earlier Firefox recording of the upstream Playground connecting and disconnecting](docs/media/playground-session.gif). The Playground is available separately at `/client/`.
 
