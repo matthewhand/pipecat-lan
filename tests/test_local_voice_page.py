@@ -18,6 +18,17 @@ def test_recovery_evidence_guide_links_to_synthetic_receipt():
     assert (ROOT / "docs" / receipt).is_file()
 
 
+def test_readme_roadmap_marks_mocked_first_run_receipt_complete():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    _, _, roadmap = readme.partition("## Roadmap and handoff\n")
+    entry, = (line for line in roadmap.splitlines() if "[#56]" in line)
+    assert entry.startswith("- [x] ")
+    assert "](docs/receipts/local-voice-first-run.json)" in entry
+    assert "mocked browser APIs in Node" in entry
+    assert "historical Chromium fake-mic screenshot" in entry
+    assert "Neither verifies physical audio playback or a spoken turn" in entry
+
+
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
