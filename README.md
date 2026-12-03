@@ -119,7 +119,9 @@ previous `tiny` settings, run
 
 ## Historical live status (2026-10-26)
 
-The buffered TTS lifecycle was fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. These results and the matching runtime source hashes describe the 2026-10-26 container only. Current offline receipts record **526 passed / 0 failed / 0 skipped** Python tests plus **4 Node browser lifecycle cases** ([3 December source receipt](docs/receipts/ming-owner-gate-20261203.json)); the [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) is still `0db1c2b`.
+The buffered TTS lifecycle was fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. These results and the matching runtime source hashes describe the 2026-10-26 container only. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) is still `0db1c2b`.
+
+The [3 December 2026 source receipt](docs/receipts/ming-owner-gate-20261203.json) records a historical offline snapshot: **526 passed / 0 failed / 0 skipped** Python tests and **4 Node browser lifecycle cases**. These counts describe the source tested at the time and are not evidence of physical voice acceptance. To verify the current checkout, run the [offline suite](#first-run-on-the-development-host).
 
 See the [historical status snapshot](docs/archive/TODO-CURRENT-STATUS.md), [validation and model/timing evidence](docs/archive/VALIDATION-2026-10-26.md), and [operations baseline](docs/archive/OPS-2026-10-25.md). For source layout and verification, see [the contributor guide](AGENTS.md).
 
