@@ -40,6 +40,15 @@ python3.12 -m venv .venv
 
 On a host without the standard `venv` module or `ensurepip`, use `python3.12 -m virtualenv .venv` for the first command if `virtualenv` is installed.
 
+The offline browser fixture also requires Node.js. From the repository root, check that `node` is available and run the fixture directly:
+
+```sh
+node --version
+node --test tests/local_voice_client.cjs
+```
+
+If `node` is not on `PATH`, pytest skips the browser lifecycle and receipt check; a skip means those checks did not run. The direct Node command runs the mocked lifecycle tests only; pytest also compares the generated receipt with the committed copy. These checks are not evidence of live voice acceptance.
+
 ### Connect a browser on loopback
 
 The browser sends microphone audio over SmallWebRTC. These are the default backends selected by the host example. They must already be available to complete a spoken turn.
