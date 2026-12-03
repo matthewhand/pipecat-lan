@@ -314,7 +314,9 @@ Server → client events, sent unprompted:
 - An opt-in, source-only [header authentication profile](docs/RAW-WS-AUTH.md)
   (#51) adds a header-only Bearer gate before WebSocket acceptance. It is off
   by default, is not enabled in any Compose profile, and does not change the
-  unauthenticated trusted-LAN behaviour or activate a TLS route.
+  unauthenticated trusted-LAN behaviour or activate a TLS route. See the
+  [owner approval and rollback checklist](docs/RAW-WS-AUTH.md#owner-approval-and-rollback-checklist)
+  before considering activation.
 
 ### Reference client
 

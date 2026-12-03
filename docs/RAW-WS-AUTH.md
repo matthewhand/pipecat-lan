@@ -63,6 +63,41 @@ Protocol 1 framing, sample rates, size limits, `hello`/`ready` admission,
 This profile does not close #23: physical microphone/speaker acceptance and
 LAN binding/cutover remain owner-gated.
 
+## Owner approval and rollback checklist
+
+This is a planning checklist, not authorization to provision or activate ingress.
+Keep the route unavailable until the owner approves the change and records the
+results under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23).
+
+Before an approved cutover:
+
+- [ ] Record the approved hostname, source revision/image, ingress owner, and
+  rollback target. Confirm clients use only `wss://` on `/ws-client`, validate the
+  certificate chain and hostname, and reject redirects and plaintext fallback.
+- [ ] Verify that clients cannot reach the backend listener directly and that
+  the proxy-to-backend path is private. Forward exactly one Authorization header;
+  exclude credentials and raw request URLs from proxy logs and traces. Use
+  credential-aware health probes without exposing the header in diagnostics.
+- [ ] Confirm the client and service use the matching owner-managed file value.
+  Keep the value outside Git and record only redacted verification outcomes.
+  With owner approval, verify missing or invalid credentials deny the upgrade and
+  an authenticated client reaches protocol-1 `ready`. Record these separately
+  from physical audio or spoken-turn acceptance.
+
+For rotation or revocation, first block new upgrades and close existing sessions:
+changing the file does not invalidate an established connection or the credential
+loaded by the running process. Replace the credential on both sides and restart
+only the isolated backend with authentication still enabled. Before reopening,
+verify the old credential is denied and the replacement works. For revocation
+without replacement, keep ingress closed; removing the file prevents startup
+while the flag remains enabled.
+
+If verification fails, close ingress and stop the affected Pipecat instance.
+Restore only a previously approved authenticated WSS configuration, then repeat
+certificate, isolation, and authorization checks before reopening. If no such
+configuration is available, leave the route offline. Do not disable the gate,
+expose the backend, switch clients to `ws://`, or restart shared model gateways.
+
 ## Offline verification
 
 `tests/test_raw_ws_auth.py` uses a fake 64-hex credential and fake ASGI scopes.
@@ -73,5 +108,6 @@ one-time installation, and the actual pinned runner route ordering. The runner
 integration subprocess patches `uvicorn.run`; it starts no service, opens no
 socket, makes no model call and uses no real credential.
 
-See the [source receipt](receipts/raw_ws_auth_20261203.json) for exact commands
-and results. Residual owner activation items are recorded there, not here.
+See the [source receipt](receipts/raw_ws_auth_20261203.json) for the exact
+commands and results. These fixtures do not verify a real TLS handshake,
+proxy isolation, credential activation, or physical audio.
