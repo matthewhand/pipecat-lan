@@ -49,6 +49,15 @@ def test_readme_documents_node_prerequisite_for_browser_checks():
     assert "not evidence of live voice acceptance" in offline
 
 
+def test_readme_documents_read_only_receipt_verification():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    preview = readme.split("## Browser preview\n", 1)[1].split("\n## ", 1)[0]
+    assert "tests/test_local_voice_page.py::test_browser_cancellation_and_playback_contracts" in preview
+    assert "byte for byte without overwriting" in preview
+    assert "Node.js" in preview
+    assert "Regenerate only after an intentional change" in preview
+
+
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
