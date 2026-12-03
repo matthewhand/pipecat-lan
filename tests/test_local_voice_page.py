@@ -9,6 +9,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_recovery_evidence_guide_links_to_synthetic_receipt():
+    guide = "docs/BROWSER-RECOVERY-EVIDENCE.md"
+    receipt = "receipts/local-voice-first-run.json"
+    assert f"]({guide})" in (ROOT / "README.md").read_text(encoding="utf-8")
+    text = (ROOT / guide).read_text(encoding="utf-8")
+    assert f"]({receipt})" in text
+    assert (ROOT / "docs" / receipt).is_file()
+
+
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
