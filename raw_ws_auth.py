@@ -29,7 +29,7 @@ _DENIED_HEADERS = [
 ]
 _ALLOWED_HTTP = {"/status", "/readiness"}
 _BLOCKED_ARGS = ("proxy", "direct", "whatsapp", "uploads_folder", "downloads_folder",
-                 "runner_body", "esp32", "moq_connect", "moq_bind", "moq_tls_cert",
+                 "runner_body", "esp32", "moq_connect", "moq_bind", "moq_serve", "moq_tls_cert",
                  "moq_tls_key", "moq_tls_insecure", "moq_tls_generate")
 
 
@@ -72,12 +72,12 @@ class RawWSAuth:
             return await self.app(scope, receive, send)
         path = scope.get("path", "")
         if kind == "websocket":
-            # No path or query token: URLs leak into logs and client history.
-            approved = path == "/ws-client" and not scope.get("query_string")
+            approved = path == "/ws-client"
         else:
-            approved = (scope.get("method", "GET") in ("GET", "HEAD")
-                        and path.rstrip("/") in _ALLOWED_HTTP)
-        if not approved or not authorized(scope.get("headers", ()), self.settings.secret):
+            approved = scope.get("method") == "GET" and path in _ALLOWED_HTTP
+        if not approved or scope.get("query_string") or not authorized(
+            scope.get("headers", ()), self.settings.secret
+        ):
             if kind == "websocket":
                 await send({"type": "websocket.close", "code": 4403})
             else:
@@ -134,7 +134,7 @@ def install_raw_ws_auth(runner) -> None:
 
     @wraps(configure)
     def configure_owned_app(args):
-        validate_runner_args(args)
+        # The runner adds inert MoQ defaults even for WebSocket; validate before normalization.
         configure(args)
         from fastapi.exceptions import RequestValidationError
         from fastapi.responses import JSONResponse
@@ -144,15 +144,14 @@ def install_raw_ws_auth(runner) -> None:
                                 headers={"Cache-Control": "no-store"})
 
         runner.app.add_exception_handler(RequestValidationError, invalid_request)
-        runner.app.add_middleware(RawWSAuth, settings=settings)
         serve = runner.uvicorn.run
 
         @wraps(serve)
-        def serve_owned(*serve_args, **serve_kwargs):
+        def serve_owned(app, **serve_kwargs):
             # Request URLs can carry private session identifiers or leaked tokens.
             serve_kwargs["access_log"] = False
             serve_kwargs["log_level"] = "warning"
-            return serve(*serve_args, **serve_kwargs)
+            return serve(RawWSAuth(app, settings=settings), **serve_kwargs)
 
         runner.uvicorn.run = serve_owned
 

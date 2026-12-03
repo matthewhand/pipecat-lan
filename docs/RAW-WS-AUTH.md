@@ -7,8 +7,10 @@ running container or credential is changed by this work.
 
 ## Contract shared with Pi Needle
 
-The opt-in profile selects with `PIPECAT_RAW_WS_AUTH=1`. It accepts one
-`Authorization: Bearer <credential>` header on the WebSocket handshake only:
+Select the opt-in profile with `PIPECAT_RAW_WS_AUTH=1` when launching the
+repository's `python bot.py -t websocket` entry point. The stock Pipecat runner
+does not install this gate. The supported WebSocket handshake and HTTP probes
+require one `Authorization: Bearer <credential>` header:
 
 - exactly one `Authorization` header, at most 512 bytes, scheme `Bearer`
   case-insensitive, followed by exactly 64 lowercase hexadecimal characters;
@@ -21,10 +23,11 @@ The opt-in profile selects with `PIPECAT_RAW_WS_AUTH=1`. It accepts one
   `--ws-auth token` / `PIPECAT_WEBSOCKET_AUTH=token` is rejected at startup;
   `/start` is not an unauthenticated credential bootstrap.
 
-Authorization happens in a pure ASGI gate installed outside runner CORS and
-every mounted route, before WebSocket acceptance, pipeline creation, media
-deserialization or any provider call. The narrow allowlist is WebSocket
-`/ws-client` and HTTP `GET`/`HEAD` on `/status` and `/readiness`. Every other
+Authorization happens in a pure ASGI gate installed outside FastAPI, before
+WebSocket acceptance, pipeline creation, media deserialization or any provider
+call. The allowlist is WebSocket `/ws-client` and HTTP `GET` on `/status` and
+`/readiness`, all without query strings. Existing unauthenticated health probes
+are not compatible with this opt-in profile. Every other
 route, including `/start`, `/api/offer`, `/client/`, `/v1/voice/pipelines`,
 Daily, telephony, file upload/download and all other WebSockets, is denied.
 

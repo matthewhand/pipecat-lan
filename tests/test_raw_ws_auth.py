@@ -11,7 +11,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import raw_ws_auth
 from raw_ws_auth import RawWSAuth, RawWSAuthSettings, authorized, install_raw_ws_auth, validate_runner_args
 from raw_ws_control import control_reply
 
@@ -76,6 +75,26 @@ def test_unsafe_secret_file_is_rejected(monkeypatch, gate_file):
     monkeypatch.setenv("PIPECAT_RAW_WS_GATE_FILE", str(gate_file))
     with pytest.raises(ValueError):
         RawWSAuthSettings.from_env()
+
+
+def test_rotation_and_revocation_take_effect_at_restart(auth_env):
+    original = RawWSAuthSettings.from_env()
+    rotated_secret = b"cd" * 32
+    auth_env.write_bytes(rotated_secret + b"\n")
+    restarted = RawWSAuthSettings.from_env()
+    assert authorized(GOOD, original.secret)
+    assert not authorized(GOOD, restarted.secret)
+    assert authorized([(b"authorization", b"Bearer " + rotated_secret)], restarted.secret)
+    auth_env.unlink()
+    with pytest.raises(ValueError, match="unavailable"):
+        RawWSAuthSettings.from_env()
+
+
+def test_every_bot_image_packages_the_auth_module():
+    for name in ("Dockerfile", "Dockerfile.ming-offline"):
+        copy = next(line for line in (ROOT / name).read_text().splitlines()
+                    if line.startswith("COPY bot.py "))
+        assert "raw_ws_auth.py" in copy.split(), name
 
 
 def test_header_parser_accepts_one_bounded_bearer_value():
@@ -192,10 +211,14 @@ def test_http_allowlist_denies_bootstrap_and_webrtc_routes():
         assert client.get("/status", headers=credential).status_code == 200
         assert client.get("/status").status_code == 403
         for method, path in [("POST", "/start"), ("POST", "/api/offer"),
-                             ("GET", "/client/"), ("GET", "/v1/voice/pipelines")]:
+                             ("GET", "/client/"), ("GET", "/v1/voice/pipelines"),
+                             ("HEAD", "/status"), ("GET", "/status/"),
+                             ("GET", "/status?token=" + SECRET.decode())]:
             response = client.request(method, path, headers=credential)
             assert response.status_code == 403
-            assert response.json() == {"detail": "Forbidden"}
+            if method != "HEAD":
+                assert response.json() == {"detail": "Forbidden"}
+            assert "location" not in response.headers
             assert SECRET.decode() not in response.text
 
 
@@ -222,30 +245,50 @@ def test_install_wraps_runner_once_and_disables_access_log(auth_env):
 
     runner = SimpleNamespace(
         app=FastAPI(), main=lambda parser=None: None,
-        _configure_server_app=configure, uvicorn=SimpleNamespace(run=lambda **kw: calls.append(kw)),
+        _configure_server_app=configure,
+        uvicorn=SimpleNamespace(run=lambda app, **kw: calls.append((app, kw))),
     )
     install_raw_ws_auth(runner)
     assert runner._raw_ws_auth_installed
     runner._configure_server_app(SimpleNamespace(transport="websocket", ws_auth="none"))
-    runner.app.build_middleware_stack()
-    assert any(item.cls is RawWSAuth for item in runner.app.user_middleware)
-    runner.uvicorn.run(port=18187, access_log=True)
-    assert calls[-1]["access_log"] is False and calls[-1]["log_level"] == "warning"
+    runner.uvicorn.run(runner.app, port=18187, access_log=True)
+    app, kwargs = calls[-1]
+    assert isinstance(app, RawWSAuth) and app.app is runner.app
+    assert kwargs["access_log"] is False and kwargs["log_level"] == "warning"
     with pytest.raises(ValueError, match="already installed"):
         install_raw_ws_auth(runner)
 
 
 def test_actual_runner_gate_rejects_unauthorized_before_bot(auth_env):
     probe = r'''
-import os, sys
+import os, runpy, sys
+from types import SimpleNamespace
+import dotenv
+import uvicorn
 from fastapi.testclient import TestClient
-from pipecat.runner import run
-from raw_ws_auth import install_raw_ws_auth
-install_raw_ws_auth(run)
+from starlette.websockets import WebSocketDisconnect
+from raw_ws_control import control_reply
+
+# Isolate runner dotenv behavior without reading the checkout's real .env.
+os.environ.pop('PYTHON_DOTENV_DISABLED', None)
+def fake_dotenv(*args, override=False, **kwargs):
+    if override and os.environ.get('PYTHON_DOTENV_DISABLED') != '1':
+        os.environ['PIPECAT_RAW_WS_AUTH'] = '0'
+dotenv.load_dotenv = fake_dotenv
+
 token = open(os.environ['PIPECAT_RAW_WS_GATE_FILE']).read().strip()
-assert len(token) == 64
+calls = []
+
+async def stub_bot(args):
+    ws = args.websocket
+    assert 'authorization' not in ws.headers
+    calls.append(args.transport_type)
+    await ws.send_json(control_reply(await ws.receive_json(), input_sample_rate=16000,
+                                     output_sample_rate=16000))
 
 def check(app, **kwargs):
+    from pipecat.runner import run
+    run._get_bot_module = lambda: SimpleNamespace(bot=stub_bot)
     assert kwargs['access_log'] is False and kwargs['log_level'] == 'warning'
     with TestClient(app) as client:
         good = {'Authorization': 'Bearer ' + token}
@@ -253,25 +296,23 @@ def check(app, **kwargs):
         assert client.post('/start', headers=good, json={}).status_code == 403
         assert client.get('/client/', headers=good).status_code == 403
         assert client.post('/api/offer', headers=good, json={}).status_code == 403
-        for path in ['/ws-client/' + token, '/ws-client?token=' + token]:
+        for path, headers in [('/ws-client/' + token, good), ('/ws-client?token=' + token, good),
+                              ('/ws-client', {}), ('/ws-client', {'Authorization': 'Basic ' + token})]:
             try:
-                with client.websocket_connect(path, headers=good):
-                    connected = True
-            except Exception as exc:
-                assert getattr(exc, 'code', None) == 4403, repr(exc)
-            else:
-                raise AssertionError('unauthorized websocket was accepted: ' + path)
-            try:
-                with client.websocket_connect('/ws-client'):
-                    connected = True
-            except Exception as exc:
-                assert getattr(exc, 'code', None) == 4403, repr(exc)
-            else:
-                raise AssertionError('websocket without credential was accepted')
+                with client.websocket_connect(path, headers=headers):
+                    raise AssertionError('unauthorized websocket was accepted')
+            except WebSocketDisconnect as exc:
+                assert exc.code == 4403
+        assert not calls
+        with client.websocket_connect('/ws-client', headers=good) as session:
+            session.send_json({'type': 'hello', 'client': 'pi-needle'})
+            ready = session.receive_json()
+            assert ready['type'] == 'ready' and ready['protocol'] == 1
+        assert calls == ['websocket']
 
-run.uvicorn.run = check
+uvicorn.run = check
 sys.argv = ['bot.py', '-t', 'websocket', '--host', '127.0.0.1', '--port', '18187']
-run.main()
+runpy.run_path('bot.py', run_name='__main__')
 print('raw-ws-runner-gate-ok')
 '''
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHON_DOTENV_DISABLED": "1"}

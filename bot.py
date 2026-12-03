@@ -164,6 +164,10 @@ async def bot(runner_args: RunnerArguments):
 if __name__ == "__main__":
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles
+    if flag("PIPECAT_RAW_WS_AUTH", False):
+        # Prevent the runner's override=True dotenv load from disabling an enabled gate.
+        os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+        os.environ["OTEL_SDK_DISABLED"] = "true"
     from pipecat.runner import run as runner
     from owner_access import install_owner_gate
     from raw_ws_auth import install_raw_ws_auth
