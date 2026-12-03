@@ -323,7 +323,7 @@ async function firstRun(disconnect) {
   ui.click("#play");
   await settle();
   assert.equal(ui.elements.get("#play").hidden, true);
-  disconnect(ui);
+  disconnect(ui, mic.track);
   const teardown = {
     microphone_stopped: mic.track.stopped,
     peer_closed: ui.peer.closed,
@@ -357,4 +357,14 @@ module.exports = {firstRunReceipt};
 test("matching RTVI acknowledgement, remote audio and autoplay recovery", async () => {
   await firstRunReceipt();
   await firstRun(ui => ui.peer.channel.onerror());
+});
+
+test("microphone ending after ready shows disconnection and tears down the session", async () => {
+  await firstRun((ui, track) => {
+    assert.equal(ui.status(), "Ready to talk");
+    assert.equal(track.stopped, false);
+    track.onended();
+    assert.equal(ui.status(), "Microphone disconnected.");
+    assert.equal(ui.pendingDeadlines(), 0);
+  });
 });
