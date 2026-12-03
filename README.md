@@ -309,6 +309,10 @@ Server → client events, sent unprompted:
   than sending audio before `ready`.
 - Admission is a raw-WS control handshake for cooperating clients, not
   authentication or a server-side gate on binary audio. It does not apply to WebRTC.
+- An opt-in, source-only [header authentication profile](docs/RAW-WS-AUTH.md)
+  (#51) adds a header-only Bearer gate before WebSocket acceptance. It is off
+  by default, is not enabled in any Compose profile, and does not change the
+  unauthenticated trusted-LAN behaviour or activate a TLS route.
 
 ### Reference client
 
