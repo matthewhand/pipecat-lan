@@ -8,6 +8,10 @@ The legacy Ubuntu-Max profile runs on a trusted LAN without authentication. The 
 
 The [Ming live-profile source and operator checklist](docs/MING_LIVE_20261203.md) add opt-in phrase streaming through audio.cpp-hub and native Ming, an owner ingress gate, direct local LLM/STT clients, and an offline-derived image recipe. Ming supplies speech synthesis; Pipecat owns the browser conversation. These files are source preparation, not evidence of a deployed service or a successful physical spoken turn. The legacy profile remains unchanged.
 
+## Windows1 Reachy canary
+
+The [Windows1 loopback canary guide](docs/WINDOWS1-REACHY-CANARY.md) covers the offline preflight, separate Windows runtime checks and rollback.
+
 ## Browser preview
 
 ![Pipecat LAN local voice page showing Ready to talk and a Disconnect button](docs/media/local-voice-ready.png)
