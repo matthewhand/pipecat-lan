@@ -7,9 +7,9 @@ const source = fs.readFileSync("clients/local/voice.js", "utf8");
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function deferred() {
-  let resolve;
-  const promise = new Promise(callback => { resolve = callback; });
-  return {promise, resolve};
+  let resolve, reject;
+  const promise = new Promise((callback, rejectCallback) => { resolve = callback; reject = rejectCallback; });
+  return {promise, resolve, reject};
 }
 
 function microphone() {
@@ -23,7 +23,14 @@ function browser(grant, options = {}) {
   const elements = new Map(["#connect", "#reply", "#play", "#status"].map(name => [name, new EventTarget()]));
   const audio = elements.get("#reply");
   audio.pause = () => {};
-  audio.play = async () => { if (options.blockPlayback) throw Error("Blocked"); };
+  audio.play = async () => {
+    if (options.blockPlayback) throw Error("Blocked");
+    if (options.holdPlayback) {
+      const hold = deferred();
+      options.holdPlayback.push(hold);
+      await hold.promise;
+    }
+  };
   elements.get("#play").hidden = true;
   let peer, nextTimer = 1;
   const deadlines = new Map();
@@ -407,4 +414,36 @@ test("nonfatal assistant error leaves the ready session active until disconnect"
     ui.click("#connect");
     assert.equal(ui.status(), "Disconnected");
   });
+});
+
+test("stale autoplay rejection after teardown keeps the play control hidden and reply cleared", async () => {
+  const mic = microphone(), holds = [];
+  const ui = browser(() => Promise.resolve(mic), {holdPlayback: holds});
+  ui.click("#connect");
+  await settle();
+  ui.peer.connectionState = "connected";
+  ui.peer.onconnectionstatechange();
+  ui.peer.channel.onopen();
+  const hello = JSON.parse(ui.sent[0]);
+  ui.peer.channel.onmessage({data: JSON.stringify({type: "bot-ready", label: hello.label, id: hello.id})});
+  ui.peer.ontrack({track: {kind: "audio"}});
+  await settle();
+  assert.equal(holds.length, 1);
+  assert.equal(ui.status(), "Ready to talk");
+  assert.equal(ui.elements.get("#play").hidden, true);
+
+  ui.click("#connect");
+  assert.equal(ui.status(), "Disconnected");
+  assert.equal(mic.track.stopped, true);
+  assert.equal(ui.peer.closed, true);
+  assert.equal(ui.peer.channel.readyState, "closed");
+  assert.equal(ui.elements.get("#reply").srcObject, null);
+  assert.equal(ui.elements.get("#play").hidden, true);
+
+  holds[0].reject(Error("Stale autoplay rejection after teardown"));
+  await settle();
+  assert.equal(ui.elements.get("#play").hidden, true);
+  assert.equal(ui.elements.get("#reply").srcObject, null);
+  assert.equal(ui.status(), "Disconnected");
+  assert.equal(ui.pendingDeadlines(), 0);
 });
