@@ -163,7 +163,8 @@ class GuardedVoiceLLMService(OpenAILLMService):
                  reply_tokens: int = REPLY_TOKENS, cooldown_seconds: int = 60,
                  busy_wait_seconds: float = BUSY_WAIT_SECONDS,
                  turn_timeout_seconds: float = TURN_TIMEOUT_SECONDS,
-                 allow_tools: bool = False, direct_local: bool = False, **kwargs):
+                 allow_tools: bool = False, direct_local: bool = False,
+                 litellm_fail_fast: bool = False, **kwargs):
         if not (2048 <= context_tokens <= CONTEXT_WINDOW_TOKENS and
                 32 <= reply_tokens <= REPLY_TOKENS and
                 30 <= cooldown_seconds <= 300):
@@ -178,6 +179,7 @@ class GuardedVoiceLLMService(OpenAILLMService):
         self._turn_timeout_seconds = turn_timeout_seconds
         self._allow_tools = allow_tools
         self._direct_local = direct_local
+        self._litellm_fail_fast = litellm_fail_fast
         super().__init__(retry_on_timeout=False, **kwargs)
         # OpenAI Python SDK normally retries failed requests twice by default.
         # Pipecat must not amplify provider/LiteLLM 429s.
@@ -195,6 +197,17 @@ class GuardedVoiceLLMService(OpenAILLMService):
         return AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0,
                            timeout=45.0, http_client=local_http_client(),
                            organization="", project="", default_headers=default_headers)
+
+    def build_chat_completion_params(self, params_from_context):
+        params = super().build_chat_completion_params(params_from_context)
+        if self._litellm_fail_fast:
+            # Pre-call capacity errors can reach the router's global retry policy.
+            params["extra_body"] = {
+                **(params.get("extra_body") or {}),
+                "num_retries": 0,
+                "disable_fallbacks": True,
+            }
+        return params
 
     async def cleanup(self):
         try:

@@ -1,11 +1,13 @@
 """Offline bounded voice LLM tests. No network / provider inference."""
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from openai import RateLimitError, NOT_GIVEN
+from openai import AsyncOpenAI, RateLimitError, NOT_GIVEN
+from pipecat.frames.frames import LLMTextFrame
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.utils.errors import ErrorCategory
@@ -53,6 +55,7 @@ def test_small_context_counts_output_and_stream_params():
     assert service._client.max_retries==0
     assert service._client.timeout==45.0
     assert service._retry_on_timeout is False
+    assert "extra_body" not in params
 
 
 def test_prune_old_complete_turns_and_preserve_latest():
@@ -127,6 +130,68 @@ def test_rate_limit_one_call_then_circuit_breaker():
         assert service.push_error.await_count==2
         assert all(x.kwargs["category"] == ErrorCategory.APPLICATION for x in service.push_error.await_args_list)
         vp._blocked_until=0.0
+    asyncio.run(perform())
+
+
+def test_litellm_pre_call_429_recovers_across_sessions(monkeypatch):
+    calls = []
+    now = 100.0
+
+    async def respond(request):
+        body = json.loads(request.content)
+        assert body["num_retries"] == 0
+        assert body["disable_fallbacks"] is True
+        assert body["stream"] is True
+        calls.append(body)
+        if len(calls) == 1:
+            # LiteLLM 1.99 hides the pre-call exception type and sends no Retry-After.
+            return httpx.Response(429, json={"error": {
+                "message": "No deployments available for selected model.",
+                "type": "None", "param": "None", "code": "429",
+            }})
+        delta = {"id": "local-test", "object": "chat.completion.chunk",
+                 "created": 0, "model": "fixture",
+                 "choices": [{"index": 0, "delta": {"content": "Yellow."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              text=f"data: {json.dumps(delta)}\n\ndata: [DONE]\n\n")
+
+    async def perform():
+        nonlocal now
+        monkeypatch.setattr(vp, "_TURN_LOCK", asyncio.Lock())
+        monkeypatch.setattr(vp, "_waiting_turns", 0)
+        monkeypatch.setattr(vp, "_blocked_until", 0.0)
+        # Limit the fake clock to the voice guard. asyncio keeps its actual time.
+        monkeypatch.setattr(vp, "time", SimpleNamespace(monotonic=lambda: now))
+        first, reconnect = [make_service(litellm_fail_fast=True) for _ in range(2)]
+        async with AsyncOpenAI(
+            api_key="fictional-not-real", base_url="http://127.0.0.1:8000/v1",
+            max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ) as client:
+            for service in (first, reconnect):
+                await service._client.close()
+                service._client = client
+                service.push_error = AsyncMock()
+                service.push_frame = AsyncMock()
+            ctx = context_for({"role": "user", "content": "What color is a ripe banana?"})
+            await first._process_context(ctx)
+            first.push_error.assert_awaited_once_with(
+                error_msg="Voice LLM rate-limited; cooldown active", category=ErrorCategory.APPLICATION)
+            assert vp._blocked_until == 160.0
+            assert len(calls) == 1
+
+            now = 159.9
+            await reconnect._process_context(ctx)
+            reconnect.push_error.assert_awaited_once_with(
+                error_msg="Voice LLM is cooling down after rate limiting", category=ErrorCategory.APPLICATION)
+            assert len(calls) == 1
+
+            now = 160.0
+            await reconnect._process_context(ctx)
+            assert len(calls) == 2
+            assert reconnect.push_error.await_count == 1
+            assert any(isinstance(call.args[0], LLMTextFrame) and call.args[0].text == "Yellow."
+                       for call in reconnect.push_frame.await_args_list)
+
     asyncio.run(perform())
 
 
@@ -278,6 +343,7 @@ def test_rejects_unsupported_content_without_firing_model():
     ("LLM_MAX_REPLY_TOKENS","513"),
     ("LLM_429_COOLDOWN_SECONDS","5"),
     ("LLM_429_COOLDOWN_SECONDS","-1"),
+    ("LITELLM_FAIL_FAST","maybe"),
     ("LLM_BUSY_WAIT_SECONDS","0"),
     ("LLM_BUSY_WAIT_SECONDS","16"),
     ("LLM_TURN_TIMEOUT_SECONDS","2"),
@@ -299,3 +365,20 @@ def test_configured_context_and_reply_limits():
     assert cfg.llm_429_cooldown_seconds==60
     assert cfg.llm_busy_wait_seconds == 15
     assert cfg.llm_turn_timeout_seconds == 60
+    assert cfg.litellm_fail_fast is False
+
+
+@pytest.mark.parametrize(("model", "url", "error"), [
+    ("local-orchestration", "http://127.0.0.1:8000/v1", None),
+    ("flash-lite", "http://127.0.0.1:8000/v1", "LITELLM_MODEL=local-orchestration"),
+    ("local-orchestration", "http://192.168.50.20:8000/v1", "literal loopback"),
+])
+def test_litellm_fail_fast_requires_the_private_loopback_route(model, url, error):
+    env = {"LITELLM_API_KEY": "fictional", "TTS_INSTRUCTIONS": "A narrator",
+           "LITELLM_MODEL": model, "LITELLM_BASE_URL": url, "LITELLM_FAIL_FAST": "1"}
+    with patch.dict("os.environ", env, clear=True):
+        if error:
+            with pytest.raises(ValueError, match=error):
+                Settings.from_env()
+        else:
+            assert Settings.from_env().litellm_fail_fast is True

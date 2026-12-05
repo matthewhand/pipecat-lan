@@ -55,7 +55,7 @@ def loopback_api_url(value: str, name: str) -> str:
     """Direct-local mode cannot use DNS or a remote dependency."""
     value = local_url(value, name)
     if not ipaddress.ip_address(urlsplit(value).hostname).is_loopback:
-        raise ValueError(f"{name} must use a literal loopback address in direct-local mode")
+        raise ValueError(f"{name} must use a literal loopback address")
     return value
 
 
@@ -77,6 +77,7 @@ class Settings:
     llm_turn_timeout_seconds: int
     ming_phrase_streaming: bool = False
     llm_direct_local: bool = False
+    litellm_fail_fast: bool = False
 
     @classmethod
     def from_env(cls):
@@ -85,6 +86,11 @@ class Settings:
         hub = local_url(os.getenv("TTS_HUB_BASE_URL", "http://127.0.0.1:18081/v1"), "TTS_HUB_BASE_URL")
         llm, stt, hub = (url.removesuffix("/v1") + "/v1" for url in (llm, stt, hub))
         model = model_slug(os.getenv("LITELLM_MODEL", "flash-lite"))
+        litellm_fail_fast = flag("LITELLM_FAIL_FAST", False)
+        if litellm_fail_fast:
+            if model != "local-orchestration":
+                raise ValueError("LITELLM_FAIL_FAST requires LITELLM_MODEL=local-orchestration")
+            loopback_api_url(llm, "LITELLM_BASE_URL")
         direct_local = flag("LLM_DIRECT_LOCAL", False)
         if direct_local:
             for value, name in ((llm, "LITELLM_BASE_URL"), (stt, "STT_BASE_URL"),
@@ -121,7 +127,7 @@ class Settings:
             os.getenv("TTS_VOICE", "").strip(),
             tts_instructions,
             context_tokens, reply_tokens, cooldown, busy_wait, turn_timeout,
-            ming_phrase_streaming, direct_local,
+            ming_phrase_streaming, direct_local, litellm_fail_fast,
         )
 
 

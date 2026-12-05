@@ -105,6 +105,7 @@ async def bot(runner_args: RunnerArguments):
         turn_timeout_seconds=cfg.llm_turn_timeout_seconds,
         allow_tools=session.allow_tools,
         direct_local=cfg.llm_direct_local,
+        litellm_fail_fast=cfg.litellm_fail_fast,
         settings=GuardedVoiceLLMService.Settings(
             model=cfg.llm_model,
             system_instruction=system_instruction,
