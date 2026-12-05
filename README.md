@@ -104,9 +104,16 @@ The Ubuntu-Max Compose service has its own bind address and port. LAN browser mi
   for a user message; advertise only the tools needed for the session.
 - `LLM_MAX_REPLY_TOKENS=512` sets Pipecat's `max_completion_tokens`, with
   `stream=True` where supported. A single per-process LLM generation is allowed.
-- The OpenAI SDK makes **zero** automatic retries; visible 429s open a per-process
-  cooldown (default 60s). LiteLLM's independent router retries/fallbacks still
-  need separate operational approval and cost assurances.
+- The OpenAI SDK makes **zero** automatic retries. For a private canary, set
+  `LITELLM_FAIL_FAST=1` with `LITELLM_MODEL=local-orchestration` and a literal
+  loopback LiteLLM URL after verifying the alias routes only to a local model.
+  This source option defaults to `0`. It sends zero router retries and disables
+  fallbacks for each voice chat-completion request.
+- When a route reaches capacity, LiteLLM can return HTTP 429 with
+  "No deployments available for selected model." Pipecat reports a nonfatal
+  application error and keeps the session open. The per-process cooldown uses
+  the gateway's numeric `Retry-After` when provided, or defaults to 60 seconds.
+  Turns during cooldown skip the model request, even across a reconnect.
 - See [P0.5 audit](docs/archive/P0.5-AUDIT-2026-10-25.md). The owner subsequently approved paid inference through tiny; the group can route recognized speech to cloud providers.
 
 ## Docker Compose on Ubuntu-Max
