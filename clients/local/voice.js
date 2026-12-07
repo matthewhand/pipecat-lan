@@ -9,6 +9,8 @@ let current = null;
 function stop(session, message) {
   if (session !== current || !session) return;
   current = null;
+  recordOption.disabled = false;
+  recordOption.checked = false;
   session.controller.abort();
   clearTimeout(session.deadline);
   clearInterval(session.ping);
@@ -60,6 +62,7 @@ async function connect() {
     return;
   }
   const session = {controller: new AbortController(), ready: false};
+  recordOption.disabled = true;
   const signal = session.controller.signal;
   current = session;
   connectButton.textContent = "Disconnect";
@@ -124,7 +127,10 @@ async function connect() {
     const response = await fetch(new URL("../api/offer", window.location.href).pathname, {
       method: "POST", mode: "same-origin", redirect: "error", signal,
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({sdp: peer.localDescription.sdp, type: "offer"}),
+      body: JSON.stringify({
+        sdp: peer.localDescription.sdp, type: "offer",
+        request_data: recordOption.checked ? {record_transcript: true} : undefined,
+      }),
     });
     if (!response.ok) {
       stop(session, "The server declined the connection (HTTP " + response.status + ").");
@@ -144,6 +150,12 @@ async function connect() {
     stop(session, message);
   }
 }
+
+const recordOption = document.querySelector("#record-transcript");
+fetch(new URL("recordings-config", window.location.href), {cache: "no-store"})
+  .then((response) => response.ok ? response.json() : {})
+  .then((config) => { document.querySelector("#record-option").hidden = config.enabled !== true; })
+  .catch(() => {});
 
 connectButton.addEventListener("click", () => {
   if (current) stop(current, "Disconnected");
