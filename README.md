@@ -145,6 +145,10 @@ worker recovery and the separate ZONOS3 profile. To restore Pipecat's
 previous `tiny` settings, run
 `/home/matthewh/dev/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
 
+Before reverting any of it, use the [source-only Ubuntu-Max WebRTC rollback
+checklist](docs/UBUNTU-MAX-ROLLBACK.md): it separates Pipecat-owned image and
+configuration from shared gateways and requires an explicit owner approval gate.
+
 ## Historical live status (2026-10-26)
 
 The buffered TTS lifecycle was fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. These results and the matching runtime source hashes describe the 2026-10-26 container only. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) is still `0db1c2b`.
