@@ -54,8 +54,8 @@
     }
   },
   "source_sha256": {
-    "clients/local/voice.js": "8686a852378ca46c8c1c20a7e23451cbbcb27d1247c4e98fb50cbc7b800757c8",
-    "tests/local_voice_client.cjs": "c925207e727bd96bd32424e4595784b8fff775d133a06b26b04091c984e3a52e",
+    "clients/local/voice.js": "2790db998e18fbc1dc34ecde3d53a7621719058cda9f637603153c9b740dca01",
+    "tests/local_voice_client.cjs": "0cdee6a900d99931c3daa194a6e7c8893c7fae673a308b81a4852566d445f641",
     "scripts/local_voice_receipt.cjs": "dddfc05fe51a106ba11e75e04ceae9871435c2258957c51643773d6341bcd5c9"
   }
 }

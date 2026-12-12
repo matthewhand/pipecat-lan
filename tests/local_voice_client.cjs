@@ -571,3 +571,15 @@ test("only the newest reply track controls playback recovery", async () => {
     assert.equal(notice.textContent, "");
   }
 });
+
+test("a browser without WebRTC clears recording consent before a retry", async () => {
+  const ui = browser(async () => microphone(), {recordingsEnabled: true});
+  await settle();
+  const box = ui.elements.get("#record-transcript");
+  box.checked = true;
+  ui.window.RTCPeerConnection = undefined;
+  ui.click("#connect");
+  assert.equal(box.checked, false);
+  assert.equal(ui.offers.length, 0);
+  assert.match(ui.status(), /WebRTC/);
+});

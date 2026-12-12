@@ -74,6 +74,7 @@ async function playReply(session, manual = false) {
 
 async function connect() {
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    recordOption.checked = false;
     statusText.textContent = "Voice requires WebRTC and microphone access. Open this page on localhost or HTTPS.";
     return;
   }
