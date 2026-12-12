@@ -99,11 +99,11 @@ def test_documented_compose_profile_matches_the_default_catalog(compose_file):
     # Compose merge tags (!reset/!override) are not YAML SafeLoader tags; drop them.
     text = re.sub(r"!(?:reset|override)\s+", "", (ROOT / compose_file).read_text())
     env = yaml.safe_load(text)["services"]["pipecat"]["environment"]
-    llm = env.get("LITELLM_MODEL", "${PIPECAT_LLM_MODEL:-flash-lite}")
+    llm = env["LITELLM_MODEL"]
     assert llm == "${PIPECAT_LLM_MODEL:-flash-lite}", "unexpected LLM override form"
     published = {
-        "stt": env.get("STT_MODEL", "nemotron-asr"),
+        "stt": env["STT_MODEL"],
         "llm": "flash-lite",
-        "tts": env.get("TTS_MODEL", "qwen3-vd"),
+        "tts": env["TTS_MODEL"],
     }
     assert published == {"stt": "nemotron-asr", "llm": "flash-lite", "tts": "qwen3-vd"}

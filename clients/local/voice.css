@@ -10,3 +10,9 @@ h1 { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.1; margin: 0; }
 button { width: 100%; min-height: 3.25rem; padding: .7rem 1rem; border: 0; border-radius: .6rem; color: #102322; background: #a3ecda; font: inherit; font-weight: 700; cursor: pointer; }
 button:focus-visible { outline: .2rem solid white; outline-offset: .25rem; }
 #play { margin-top: .8rem; color: #eef5f4; background: #354a4a; }
+
+#record-option:not([hidden]) { display: block; margin-bottom: 1.25rem; line-height: 1.5; cursor: pointer; }
+#record-transcript { margin: 0 .35rem 0 0; accent-color: #a3ecda; }
+#record-option small { display: block; margin: .3rem 0 0 1.45rem; color: #d1dfdd; }
+#turn-notice, #playback-notice { color: #ffdda9; line-height: 1.5; }
+#turn-notice:empty, #playback-notice:empty { margin: 0; }

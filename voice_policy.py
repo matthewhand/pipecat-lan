@@ -152,7 +152,8 @@ def _cooldown_seconds(error: APIStatusError, default_seconds: int) -> float:
         if not 0 < seconds < float("inf"):
             raise ValueError()
     except (TypeError, ValueError, OverflowError):
-        seconds = float(default_seconds)
+        # Only the upstream hint is capped. The local default is validated at startup.
+        return float(default_seconds)
     return max(1.0, min(seconds, MAX_RETRY_AFTER_SECONDS))
 
 
@@ -227,9 +228,10 @@ class GuardedVoiceLLMService(OpenAILLMService):
         queued_at = time.monotonic()
         if time.monotonic() < _blocked_until:
             return await self._reject("Voice LLM is cooling down after rate limiting")
+        # A released lock can look free before its queued waiter resumes.
+        if _waiting_turns:
+            return await self._reject("A voice follow-up is already waiting; please try again shortly")
         if _TURN_LOCK.locked():
-            if _waiting_turns:
-                return await self._reject("A voice follow-up is already waiting; please try again shortly")
             _waiting_turns += 1
             try:
                 await asyncio.wait_for(_TURN_LOCK.acquire(), timeout=self._busy_wait_seconds)

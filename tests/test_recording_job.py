@@ -10,7 +10,9 @@ import wave
 from unittest.mock import AsyncMock
 
 import pytest
-from pipecat.frames.frames import InputAudioRawFrame, StartFrame
+from pipecat.frames.frames import (
+    AudioBufferStopRecordingFrame, CancelFrame, EndFrame, InputAudioRawFrame, StartFrame,
+)
 from pipecat.processors.frame_processor import FrameProcessor
 
 import recording_job
@@ -137,3 +139,32 @@ def test_session_recording_finish_without_audio_sends_nothing(monkeypatch):
 
     asyncio.run(run())
     assert submitted == []
+
+@pytest.mark.parametrize("stop_at_limit", [False, True])
+@pytest.mark.parametrize("end_frame", [EndFrame, CancelFrame])
+def test_capture_stops_without_upload_until_session_ends(monkeypatch, stop_at_limit, end_frame):
+    monkeypatch.setattr(FrameProcessor, "process_frame", AsyncMock())
+    monkeypatch.setattr(recording_job, "MAX_BYTES", 8 if stop_at_limit else 16)
+    submit = AsyncMock()
+    monkeypatch.setattr(recording_job, "submit_recording", submit)
+
+    async def run():
+        recorder = SessionRecording(ORIGIN)
+        recorder.push_frame = AsyncMock()
+        await recorder.process_frame(StartFrame(), None)
+        frame = InputAudioRawFrame(audio=bytes(range(12)), sample_rate=16000, num_channels=1)
+        await recorder.process_frame(frame, None)
+        if not stop_at_limit:
+            await recorder.process_frame(AudioBufferStopRecordingFrame(), None)
+        await recorder.process_frame(frame, None)
+        await asyncio.sleep(0)
+        submit.assert_not_awaited()
+        assert not recorder.active
+        assert recorder.pcm == frame.audio[:recording_job.MAX_BYTES]
+        await recorder.process_frame(end_frame(), None)
+        recorder.finish()
+        await asyncio.sleep(0)
+        submit.assert_awaited_once_with(ORIGIN, frame.audio[:recording_job.MAX_BYTES])
+        assert not recorder.pcm
+
+    asyncio.run(run())

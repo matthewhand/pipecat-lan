@@ -76,15 +76,21 @@ def test_readme_documents_read_only_receipt_verification():
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
+import os
 import runpy
 from fastapi.testclient import TestClient
 from pipecat.runner import run
 
 def check_routes():
+    os.environ.pop("PIPECAT_RECORDINGS_HUB_URL", None)
     with TestClient(run.app) as client:
         page = client.get('/local/')
         assert page.status_code == 200
         assert 'id="connect"' in page.text
+        assert 'id="record-option" hidden' in page.text
+        assert client.get('/local/recordings-config').json() == {'enabled': False}
+        os.environ['PIPECAT_RECORDINGS_HUB_URL'] = 'http://127.0.0.1:18081'
+        assert client.get('/local/recordings-config').json() == {'enabled': True}
         for asset, media_type in [('voice.js', 'javascript'), ('voice.css', 'text/css')]:
             assert asset in page.text
             response = client.get('/local/' + asset)

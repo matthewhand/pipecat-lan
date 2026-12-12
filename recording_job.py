@@ -73,14 +73,19 @@ class SessionRecording(FrameProcessor):
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, StartFrame):
-            self.active = not self.finished
-        elif isinstance(frame, (AudioBufferStopRecordingFrame, EndFrame, CancelFrame)):
+            self.active = not self.finished and len(self.pcm) < MAX_BYTES
+        elif isinstance(frame, AudioBufferStopRecordingFrame):
+            self.active = False
+        elif isinstance(frame, (EndFrame, CancelFrame)):
             self.finish()
         elif self.active and isinstance(frame, InputAudioRawFrame) and frame.num_channels == 1:
             audio = await self.resampler.resample(frame.audio, frame.sample_rate, RATE)
-            self.pcm.extend(audio[:MAX_BYTES - len(self.pcm)])
-            if len(self.pcm) >= MAX_BYTES:
-                self.finish()
+            # A disconnect can finish the session while resampling is in flight.
+            if self.active:
+                self.pcm.extend(audio[:MAX_BYTES - len(self.pcm)])
+                # Reaching the cap stops capture. Only teardown may submit audio.
+                if len(self.pcm) >= MAX_BYTES:
+                    self.active = False
         await self.push_frame(frame, direction)
 
     def finish(self):
