@@ -26,6 +26,7 @@ from client_tools import (
 from vision_tool import VisionTool, make_litellm_vision_call
 from voice_policy import GuardedVoiceLLMService, VoiceTurnRejected, bound_context
 from voice_telemetry import VoiceTimingLogger
+from recording_job import SessionRecording, recordings_origin
 
 from pipecat.frames.frames import OutputTransportMessageUrgentFrame
 
@@ -140,8 +141,15 @@ async def bot(runner_args: RunnerArguments):
         LLMContext(tools=tools) if tools else LLMContext(),
         user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
     )
+    body = getattr(runner_args, "body", None)
+    recording_url = recordings_origin() if (
+        isinstance(runner_args, SmallWebRTCRunnerArguments) and isinstance(body, dict)
+        and body.get("record_transcript") is True
+    ) else None
+    recording = SessionRecording(recording_url) if recording_url else None
     pipeline = Pipeline([
-        transport.input(), stt, *([control] if control else []), user, llm, tts, VoiceTimingLogger(),
+        transport.input(), *([recording] if recording else []),
+        stt, *([control] if control else []), user, llm, tts, VoiceTimingLogger(),
         transport.output(), assistant
     ])
     worker = PipelineWorker(
@@ -158,9 +166,15 @@ async def bot(runner_args: RunnerArguments):
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
+        if recording:
+            recording.finish()
         await runner.cancel()
 
-    await runner.run()
+    try:
+        await runner.run()
+    finally:
+        if recording:
+            recording.finish()
 
 if __name__ == "__main__":
     from pathlib import Path
@@ -178,6 +192,11 @@ if __name__ == "__main__":
 
     install_readiness(app)
     install_voice_pipelines(app)
+
+    @app.get("/local/recordings-config")
+    async def recordings_config():
+        return {"enabled": recordings_origin() is not None}
+
     app.mount("/local", StaticFiles(directory=Path(__file__).parent / "clients" / "local", html=True), name="local-voice")
     install_owner_gate(runner)
     install_raw_ws_auth(runner)
