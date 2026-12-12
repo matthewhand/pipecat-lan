@@ -1,0 +1,139 @@
+"""Offline contracts for the opt-in session recording handoff (recording_job).
+
+No hub is contacted: ``submit_recording`` runs against a fake httpx client and
+``SessionRecording`` runs with the Pipecat base processor stubbed out, so no
+pipeline, socket or model call is involved.
+"""
+import asyncio
+import io
+import wave
+from unittest.mock import AsyncMock
+
+import pytest
+from pipecat.frames.frames import InputAudioRawFrame, StartFrame
+from pipecat.processors.frame_processor import FrameProcessor
+
+import recording_job
+from recording_job import MAX_BYTES, SessionRecording, recordings_origin, submit_recording
+
+ORIGIN = "http://127.0.0.1:18081"
+
+
+@pytest.mark.parametrize("value,expected", [
+    (None, None),
+    ("", None),
+    ("   ", None),
+    (ORIGIN, ORIGIN),
+    (ORIGIN + "/", ORIGIN),
+    (ORIGIN + "  ", ORIGIN),
+    ("http://10.0.0.30:18081", None),          # non-loopback
+    ("http://localhost:18081", None),          # hostname cannot be IP-checked loopback
+    ("https://127.0.0.1:18081", None),         # https is not accepted
+    ("http://127.0.0.1", None),                # explicit port required
+    ("http://127.0.0.1:18081/api", None),      # path not allowed
+    ("http://127.0.0.1:18081?x=1", None),      # query not allowed
+    ("http://user@127.0.0.1:18081", None),     # userinfo not allowed
+    ("not a url", None),
+])
+def test_recordings_origin_accepts_only_bare_loopback_http(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("PIPECAT_RECORDINGS_HUB_URL", raising=False)
+    else:
+        monkeypatch.setenv("PIPECAT_RECORDINGS_HUB_URL", value)
+    assert recordings_origin() == expected
+
+
+class _FakeResponse:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+class _FakeClient:
+    calls = []
+    status_code = 202
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def post(self, url, data=None, files=None):
+        _FakeClient.calls.append({"url": url, "data": data, "files": files, "kwargs": self.kwargs})
+        return _FakeResponse(_FakeClient.status_code)
+
+
+def _pcm(seconds=1, rate=16000):
+    return b"\x01\x00" * rate * seconds
+
+
+def test_submit_recording_posts_bounded_wav_to_hub(monkeypatch):
+    _FakeClient.calls.clear()
+    _FakeClient.status_code = 202
+    monkeypatch.setattr(recording_job.httpx, "AsyncClient", _FakeClient)
+    asyncio.run(submit_recording(ORIGIN, _pcm()))
+    (call,) = _FakeClient.calls
+    assert call["url"] == ORIGIN + "/api/recordings"
+    assert call["data"] == {"mode": "transcribe-speakers", "source": "pipecat"}
+    assert call["kwargs"]["trust_env"] is False  # never proxy the loopback handoff
+    name, payload, content_type = call["files"]["file"]
+    assert (name, content_type) == ("session.wav", "audio/wav")
+    with wave.open(io.BytesIO(payload), "rb") as wav:
+        assert wav.getparams()[:3] == (1, 2, 16000)
+        assert wav.getnframes() == 16000
+
+
+@pytest.mark.parametrize("status_code", [202, 500])
+def test_submit_recording_tolerates_hub_rejection(monkeypatch, status_code):
+    _FakeClient.calls.clear()
+    _FakeClient.status_code = status_code
+    monkeypatch.setattr(recording_job.httpx, "AsyncClient", _FakeClient)
+    # HTTP 500 must warn-and-return, never raise into the voice session.
+    asyncio.run(submit_recording(ORIGIN, _pcm()))
+
+
+def test_session_recording_captures_mono_mic_audio_only_until_finish(monkeypatch):
+    monkeypatch.setattr(FrameProcessor, "process_frame", AsyncMock())
+    submitted = []
+
+    async def fake_submit(origin, pcm):
+        submitted.append((origin, bytes(pcm)))
+
+    monkeypatch.setattr(recording_job, "submit_recording", fake_submit)
+
+    async def run():
+        proc = SessionRecording(ORIGIN)
+        proc.push_frame = AsyncMock()
+        await proc.process_frame(StartFrame(), None)
+        await proc.process_frame(InputAudioRawFrame(audio=_pcm(), sample_rate=16000, num_channels=1), None)
+        # Stereo mic frames are ignored: the handoff is mono microphone audio only.
+        await proc.process_frame(InputAudioRawFrame(audio=_pcm(), sample_rate=16000, num_channels=2), None)
+        assert len(proc.pcm) == 32000
+        proc.finish()
+        proc.finish()  # idempotent: exactly one handoff
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert submitted == [(ORIGIN, b"\x01\x00" * 16000)]
+    assert MAX_BYTES == 600 * 16000 * 2  # ten minutes of 16 kHz mono S16LE
+
+
+def test_session_recording_finish_without_audio_sends_nothing(monkeypatch):
+    submitted = []
+
+    async def fake_submit(origin, pcm):
+        submitted.append(bytes(pcm))
+
+    monkeypatch.setattr(recording_job, "submit_recording", fake_submit)
+
+    async def run():
+        proc = SessionRecording(ORIGIN)
+        proc.finish()
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert submitted == []

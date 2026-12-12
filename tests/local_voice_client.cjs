@@ -20,7 +20,7 @@ function microphone() {
 function browser(grant, options = {}) {
   const window = new EventTarget();
   window.location = {href: options.href || "https://voice.invalid/local/"};
-  const elements = new Map(["#connect", "#reply", "#play", "#status"].map(name => [name, new EventTarget()]));
+  const elements = new Map(["#connect", "#reply", "#play", "#status", "#record-option", "#record-transcript"].map(name => [name, new EventTarget()]));
   const audio = elements.get("#reply");
   audio.pause = () => {};
   audio.play = async () => {
@@ -31,6 +31,9 @@ function browser(grant, options = {}) {
       await hold.promise;
     }
   };
+  const recordOption = elements.get("#record-transcript");
+  recordOption.disabled = false;
+  recordOption.checked = false;
   elements.get("#play").hidden = true;
   let peer, nextTimer = 1;
   const deadlines = new Map();
@@ -69,6 +72,7 @@ function browser(grant, options = {}) {
     clearTimeout: id => deadlines.delete(id),
     setInterval: () => 1, clearInterval: () => {},
     fetch: async (url, init) => {
+      if (String(url).endsWith("recordings-config")) return {ok: true, json: async () => ({enabled: options.recordingsEnabled === true})};
       const status = options.offerStatuses?.[offers.length] ?? 200;
       offers.push({url, init});
       if (status !== 200) return {ok: false, status};
@@ -446,4 +450,29 @@ test("stale autoplay rejection after teardown keeps the play control hidden and 
   assert.equal(ui.elements.get("#reply").srcObject, null);
   assert.equal(ui.status(), "Disconnected");
   assert.equal(ui.pendingDeadlines(), 0);
+});
+
+test("opt-in recording option appears only when recordings are enabled and joins the offer", async () => {
+  const mic = microphone();
+  const enabled = browser(() => Promise.resolve(mic), {recordingsEnabled: true});
+  await settle();
+  assert.equal(enabled.elements.get("#record-option").hidden, false);
+  enabled.elements.get("#record-transcript").checked = true;
+  enabled.click("#connect");
+  await settle();
+  await settle();
+  assert.equal(enabled.offers.length, 1);
+  assert.deepEqual(JSON.parse(enabled.offers[0].init.body).request_data, {record_transcript: true});
+  enabled.click("#connect");
+  assert.equal(enabled.elements.get("#record-transcript").checked, false);
+
+  const plain = browser(() => Promise.resolve(microphone()));
+  await settle();
+  assert.equal(plain.elements.get("#record-option").hidden, true);
+  plain.click("#connect");
+  await settle();
+  await settle();
+  assert.equal(plain.offers.length, 1);
+  assert.deepEqual(JSON.parse(plain.offers[0].init.body), {type: "offer", sdp: "fixture-offer"});
+  plain.click("#connect");
 });
