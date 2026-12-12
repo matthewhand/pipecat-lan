@@ -27,8 +27,9 @@ Behaviour notes matching that table:
 - **Handshake.** The first `hello` claims a lease. While it is live, a competing
   connection receives `busy` even if it uses the same client name. A repeated
   `hello` renews the lease only for its current client and generation. The
-  handshake does not authenticate a client. All Compose profiles leave the
-  optional [header authentication](RAW-WS-AUTH.md) disabled.
+  handshake does not authenticate a client. No tracked Compose profile enables
+  [header authentication](RAW-WS-AUTH.md) by default. Check the operator
+  configuration before drawing conclusions about a running instance.
 - **Concurrent sessions.** One matching client and generation can renew the lease.
   The lease does not limit open WebSocket connections or gate audio. WebRTC
   sessions are separate. Admission alone cannot bound connection count.

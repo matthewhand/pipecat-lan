@@ -1,4 +1,5 @@
 """The configured catalog advertises aliases without querying backends."""
+import os
 import re
 from pathlib import Path
 
@@ -14,10 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def standard_voice_profile(monkeypatch):
-    # The operator's optional launch profiles can hide discovery or require
-    # different aliases. Each case opts in to the profile it exercises.
-    for key in ("PIPECAT_MING_LIVE", "MING_PHRASE_STREAMING", "LITELLM_FAIL_FAST", "LLM_DIRECT_LOCAL"):
-        monkeypatch.delenv(key, raising=False)
+    # Start each case with source defaults, even on a configured development host.
+    prefixes = ("PIPECAT_", "LITELLM_", "MING_", "LLM_", "STT_", "TTS_", "RAW_WS_")
+    for key in tuple(os.environ):
+        if key.startswith(prefixes):
+            monkeypatch.delenv(key)
 
 
 def test_catalog_lists_the_server_pipeline_without_returning_credentials(monkeypatch):
@@ -66,8 +68,6 @@ def test_catalog_does_not_advertise_an_unusable_profile(monkeypatch, case):
 def default_catalog_aliases(monkeypatch):
     # README and docs/LOCAL-MODEL-PROFILE.md document this exact trio; the
     # catalog must publish source defaults without any override fixture.
-    for key in ("STT_MODEL", "LITELLM_MODEL", "TTS_MODEL"):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("LITELLM_API_KEY", "fixture")
     monkeypatch.setenv("TTS_INSTRUCTIONS", "Fixture voice")
     app = FastAPI()

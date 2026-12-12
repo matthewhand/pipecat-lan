@@ -96,14 +96,17 @@ def test_explicit_zero_tpm_is_unlimited_not_unknown():
 
 
 @pytest.mark.parametrize("retries", [None, 0, False, -1])
-def test_fallback_warning_is_independent_of_retry_count(retries):
+@pytest.mark.parametrize("fallback", [True, False])
+def test_retry_count_and_fallback_are_reported_independently(retries, fallback):
     config = synthetic_config(["first"], ["second"])
+    if not fallback:
+        del config["router_settings"]["fallbacks"]
     if retries is not None:
         config["router_settings"]["num_retries"] = retries
     detail = inspect_route(config, "tiny")
     expected = "0" if type(retries) is int and retries == 0 else "unknown"
     warnings = route_warnings(detail, context_limit=512)
-    assert any(f"configured_router_retries={expected}" in line and "fallback_enabled=True" in line
+    assert any(f"configured_router_retries={expected}" in line and f"fallback_enabled={fallback}" in line
                for line in warnings)
 
 
@@ -288,6 +291,14 @@ def test_invalid_route_shapes_return_a_sanitized_error(document):
     with pytest.raises(RuntimeError, match="invalid LiteLLM") as raised:
         inspect_route(document, "tiny")
     assert "private-fixture" not in str(raised.value)
+
+
+def test_cli_missing_configuration_omits_the_operator_path(run_cli, tmp_path):
+    config = tmp_path / "open-litellm-private/litellm-config.local.yaml"
+    config.unlink()
+    with pytest.raises(RuntimeError, match="cannot read LiteLLM configuration") as raised:
+        run_cli({})
+    assert str(config) not in "".join(traceback.format_exception(raised.value))
 
 
 def test_cli_redacts_invalid_routing_yaml(run_cli, tmp_path, capsys):

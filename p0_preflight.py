@@ -164,12 +164,11 @@ def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
         warnings.append("ROUTE_INCOMPLETE: a possible group has no static members. Verify runtime routing.")
     retries = detail.get("router_retries")
     fallback = detail.get("fallback_exists", False)
-    if retries is not None or fallback:
-        count = "unknown" if retries is None else str(retries)
-        warnings.append(
-            f"ROUTER_RETRY_CAUTION: configured_router_retries={count} fallback_enabled={fallback}. "
-            "Pipecat max_retries=0 does not disable gateway retries or fallbacks."
-        )
+    count = "unknown" if retries is None else str(retries)
+    warnings.append(
+        f"ROUTER_RETRY_CAUTION: configured_router_retries={count} fallback_enabled={fallback}. "
+        "Pipecat max_retries=0 does not disable gateway retries or fallbacks."
+    )
     tpm = detail.get("min_explicit_tpm")
     if tpm is not None and context_limit >= tpm:
         warnings.append(
@@ -221,6 +220,8 @@ def main():
             f"Selected LiteLLM role {role!r} is not advertised")
     try:
         config = yaml.safe_load(GATEWAY_CONFIG.read_text(encoding="utf-8"))
+    except OSError:
+        raise RuntimeError("cannot read LiteLLM configuration") from None
     except (yaml.YAMLError, UnicodeError):
         # Parser exceptions can contain excerpts from the operator configuration.
         raise RuntimeError("invalid LiteLLM configuration") from None
