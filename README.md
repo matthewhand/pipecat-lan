@@ -351,6 +351,9 @@ Server → client events, sent unprompted:
   unauthenticated trusted-LAN behaviour or activate a TLS route. See the
   [owner approval and rollback checklist](docs/RAW-WS-AUTH.md#owner-approval-and-rollback-checklist)
   before considering activation.
+- The [raw-WS capacity decision table](docs/RAW-WS-CAPACITY.md) (#63) records the
+  message-size caps and admission lease the service enforces today versus the rate
+  limiting, concurrent-session and idle-cleanup decisions a future ingress must make.
 
 ### Reference client
 
