@@ -73,6 +73,40 @@ def test_readme_documents_read_only_receipt_verification():
     assert "Regenerate only after an intentional change" in preview
 
 
+def test_local_page_shares_one_set_of_voice_controls():
+    """Changing layout must keep the current call and the same consent input."""
+    from html.parser import HTMLParser
+
+    class Elements(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.by_id = {}
+            self.assets = []
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if element_id := attrs.get("id"):
+                assert element_id not in self.by_id
+                self.by_id[element_id] = attrs
+            if tag in {"link", "script"}:
+                self.assets.append(attrs.get("src") or attrs.get("href"))
+
+    page = Elements()
+    page.feed((ROOT / "clients/local/index.html").read_text(encoding="utf-8"))
+    controls = page.by_id
+    assert set(page.assets) == {"data:,", "voice.css", "voice.js"}
+    assert controls["status"]["data-state"] == "idle"
+    for name in ("status", "turn-notice", "playback-notice"):
+        assert controls[name]["role"] == "status"
+    assert controls["connect"]["aria-describedby"] == "status"
+    assert controls["play"]["aria-describedby"] == "playback-notice"
+    assert "hidden" in controls["play"] and "hidden" in controls["record-option"]
+    assert "checked" not in controls["record-transcript"]
+    assert controls["record-transcript"]["aria-describedby"] in controls
+    assert controls["record-transcript"]["aria-labelledby"] in controls
+    assert "autoplay" in controls["reply"]
+
+
 def test_runner_mounts_local_voice_assets():
     # Run the actual entry point with the listen step replaced by ASGI requests.
     probe = """
@@ -84,6 +118,9 @@ from pipecat.runner import run
 def check_routes():
     os.environ.pop("PIPECAT_RECORDINGS_HUB_URL", None)
     with TestClient(run.app) as client:
+        redirect = client.get('/local', follow_redirects=False)
+        assert redirect.status_code in {301, 302, 307, 308}
+        assert redirect.headers['location'].endswith('/local/')
         page = client.get('/local/')
         assert page.status_code == 200
         assert 'id="connect"' in page.text

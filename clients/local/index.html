@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>Pipecat LAN · Voice session</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="voice.css">
@@ -11,21 +11,28 @@
 </head>
 <body>
   <main aria-labelledby="title">
-    <header><p class="product">Pipecat LAN</p><h1 id="title">Voice session</h1></header>
-    <p class="intro">Connect your microphone to speak with the voice assistant.</p>
+    <header>
+      <p class="product"><span class="mark" aria-hidden="true"></span>Pipecat LAN</p>
+      <h1 id="title">Voice <span>session</span></h1>
+      <p class="intro">Connect your microphone to speak with the voice assistant.</p>
+      <div class="wave" aria-hidden="true"></div>
+    </header>
     <div class="session">
-      <p id="status" role="status" aria-live="polite">Disconnected</p>
+      <p id="status" role="status" aria-live="polite" data-state="idle">Disconnected</p>
       <p id="turn-notice" role="status"></p>
       <label id="record-option" hidden>
-        <input id="record-transcript" type="checkbox" autocomplete="off">
-        Record my microphone for transcription
-        <small>Up to 10 minutes of audio will be sent to the transcription hub when this session ends.</small>
+        <input id="record-transcript" type="checkbox" autocomplete="off"
+               aria-labelledby="record-name" aria-describedby="record-details">
+        <span>
+          <span id="record-name">Record my microphone for transcription</span>
+          <small id="record-details">Up to 10 minutes of audio will be sent to the transcription hub when this session ends.</small>
+        </span>
       </label>
-      <button id="connect" type="button">Connect</button>
+      <button id="connect" type="button" aria-describedby="status">Connect</button>
+      <audio id="reply" autoplay></audio>
+      <p id="playback-notice" role="status"></p>
+      <button id="play" type="button" aria-describedby="playback-notice" hidden>Play reply audio</button>
     </div>
-    <audio id="reply" autoplay></audio>
-    <p id="playback-notice" role="status"></p>
-    <button id="play" type="button" hidden>Play reply audio</button>
   </main>
 </body>
 </html>

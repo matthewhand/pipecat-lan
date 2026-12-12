@@ -21,6 +21,9 @@ function browser(grant, options = {}) {
   const window = new EventTarget();
   window.location = {href: options.href || "https://voice.invalid/local/"};
   const elements = new Map(["#connect", "#reply", "#play", "#status", "#record-option", "#record-transcript", "#turn-notice", "#playback-notice"].map(name => [name, new EventTarget()]));
+  const document = {querySelector: selector => elements.get(selector), activeElement: null};
+  for (const el of elements.values()) el.focus = () => { document.activeElement = el; };
+  elements.get("#status").dataset = {state: "idle"};
   elements.get("#record-option").hidden = true;
   const audio = elements.get("#reply");
   audio.pause = () => {};
@@ -60,7 +63,7 @@ function browser(grant, options = {}) {
   }
   window.RTCPeerConnection = MockPeer;
   vm.runInNewContext(source, {
-    window, document: {querySelector: selector => elements.get(selector)},
+    window, document,
     navigator: {mediaDevices: {getUserMedia: constraint => { constraints.push(constraint); return grant(); }}},
     RTCPeerConnection: MockPeer, AbortController, URL,
     MediaStream: class {constructor(tracks) { this.tracks = tracks; }},
@@ -84,7 +87,7 @@ function browser(grant, options = {}) {
       return {ok: true, json: async () => options.offerAnswer ?? {type: "answer", sdp: "fixture-answer"}};
     },
   });
-  return {window, elements, offers, sent, constraints, get peer() {return peer;},
+  return {window, document, elements, offers, sent, constraints, get peer() {return peer;},
     click: selector => elements.get(selector).dispatchEvent(new Event("click")),
     pendingDeadlines: () => deadlines.size,
     timeout: () => {
@@ -93,6 +96,7 @@ function browser(grant, options = {}) {
       deadlines.delete(id);
       callback();
     },
+    state: () => elements.get("#status").dataset.state,
     status: () => elements.get("#status").textContent};
 }
 
@@ -136,6 +140,7 @@ test("microphone permission denial sends no offer and allows a clean retry", asy
   ui.click("#connect");
   await settle();
   assert.match(ui.status(), /^Microphone access was denied\./);
+  assert.equal(ui.state(), "error");
   assert.equal(connect.textContent, "Connect");
   assert.equal(ui.offers.length, 0);
   assert.equal(ui.peer, undefined);
@@ -306,7 +311,9 @@ async function firstRun(disconnect) {
   const permission = deferred();
   const ui = browser(() => permission.promise, options);
   const statuses = [];
+  assert.equal(ui.state(), "idle");
   ui.click("#connect");
+  assert.equal(ui.state(), "connecting");
   statuses.push(ui.status());
   permission.resolve(mic);
   await settle();
@@ -325,8 +332,10 @@ async function firstRun(disconnect) {
   assert.equal(hello.data.version, "2.2.0");
   const ack = id => ui.peer.channel.onmessage({data: JSON.stringify({type: "bot-ready", label: hello.label, id})});
   ack("old");
+  assert.equal(ui.state(), "connecting");
   assert.match(ui.status(), /Waiting for the assistant/);
   ack(hello.id);
+  assert.equal(ui.state(), "ready");
   statuses.push(ui.status());
   assert.deepEqual(statuses, ["Waiting for microphone permission…", "Connecting…", "Ready to talk"]);
   assert.equal(ui.pendingDeadlines(), 0);
@@ -336,9 +345,11 @@ async function firstRun(disconnect) {
   assert.equal(ui.elements.get("#reply").srcObject.tracks[0], received);
   assert.equal(ui.elements.get("#play").hidden, false);
   options.blockPlayback = false;
+  ui.elements.get("#play").focus();
   ui.click("#play");
   await settle();
   assert.equal(ui.elements.get("#play").hidden, true);
+  assert.equal(ui.document.activeElement, ui.elements.get("#connect"));
   disconnect(ui, mic.track);
   const teardown = {
     microphone_stopped: mic.track.stopped,
@@ -363,8 +374,14 @@ async function firstRunReceipt() {
   return {
     evidence: "synthetic_fake_microphone",
     harness: "Node VM with mocked DOM, microphone, peer, and fetch; no Chromium, sockets, or media packets",
-    disconnect: await firstRun(ui => ui.click("#connect")),
-    pagehide: await firstRun(ui => ui.window.dispatchEvent(new Event("pagehide"))),
+    disconnect: await firstRun(ui => {
+      ui.click("#connect");
+      assert.equal(ui.state(), "idle");
+    }),
+    pagehide: await firstRun(ui => {
+      ui.window.dispatchEvent(new Event("pagehide"));
+      assert.equal(ui.state(), "idle");
+    }),
   };
 }
 
@@ -391,6 +408,7 @@ test("peer failure after ready shows connection loss and tears down the session"
     assert.equal(ui.peer.connectionState, "connected");
     ui.peer.connectionState = "failed";
     ui.peer.onconnectionstatechange();
+    assert.equal(ui.state(), "error");
     assert.equal(ui.status(), "Connection lost. Connect to try again.");
   });
 });
@@ -418,6 +436,7 @@ test("nonfatal assistant error leaves the ready session active until disconnect"
     assert.equal(ui.peer.connectionState, "connected");
     assert.equal(ui.peer.channel.readyState, "open");
     assert.equal(reply.srcObject, stream);
+    assert.equal(ui.state(), "ready");
     const notice = ui.elements.get("#turn-notice");
     assert.match(notice.textContent, /try again/i);
     ui.peer.channel.onmessage({data: JSON.stringify({label, type: "bot-started-speaking"})});
@@ -582,4 +601,19 @@ test("a browser without WebRTC clears recording consent before a retry", async (
   assert.equal(box.checked, false);
   assert.equal(ui.offers.length, 0);
   assert.match(ui.status(), /WebRTC/);
+});
+
+test("connection loss returns focus from the blocked playback control", async () => {
+  const ui = browser(async () => microphone(), {blockPlayback: true});
+  ui.click("#connect");
+  await settle();
+  ui.peer.ontrack({track: {kind: "audio"}});
+  await settle();
+  const play = ui.elements.get("#play");
+  assert.equal(play.hidden, false);
+  play.focus();
+  ui.peer.channel.onerror();
+  assert.equal(ui.state(), "error");
+  assert.equal(play.hidden, true);
+  assert.equal(ui.document.activeElement, ui.elements.get("#connect"));
 });
