@@ -113,7 +113,7 @@ The [handoff tests](tests/test_recording_job.py) use a simulated receiver.
 ### Operator diagnostics
 
 - `.venv/bin/python doctor.py` performs credential-free metadata GETs for the gateway, STT and TTS endpoints and an auxiliary ASR hub (`ASR_HUB_BASE_URL`, default port 18080). An unavailable auxiliary hub also gives a nonzero exit.
-- `.venv/bin/python p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. The offline route review follows aliases and combines explicit, wildcard, default, context-window and content-policy fallbacks. It lists possible destinations. A zero member count means the static file lacks a definition. Runtime database overrides, provider selection, billing and microphone acceptance require separate evidence.
+- `.venv/bin/python p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. The offline route review follows aliases and combines explicit, wildcard, default, context-window and content-policy fallbacks. It lists possible destinations. A zero member count means the static file lacks a definition. A missing or invalid token limit on any possible route leaves the overall limit unknown, even if another member has an explicit zero. Runtime database overrides, provider selection, billing and microphone acceptance require separate evidence.
 
 ## P0.5 voice safety (source-only)
 
