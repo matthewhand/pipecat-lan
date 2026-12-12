@@ -38,7 +38,8 @@ def test_doc_states_no_deployment_and_follow_up_relationship():
     assert "#58" in _doc()
 
 
-def test_doc_limits_match_source_constants():
+def test_doc_limits_match_source_constants(monkeypatch):
+    monkeypatch.delenv("PIPECAT_ADMISSION_TTL_S", raising=False)
     import client_admission
     import raw_pcm_serializer as rps
     from vision_tool import MAX_IMAGE_BYTES
@@ -62,7 +63,7 @@ def test_doc_distinguishes_enforced_from_future_ingress():
     assert "enforced by the service today" in lower or "what the service enforces today" in lower, \
         "must name enforced limits explicitly"
     # Known future-ingress responsibilities named anywhere in the table.
-    for duty in ("rate limit", "concurrent session", "idle cleanup"):
+    for duty in ("handshake bursts", "rate limit", "concurrent session", "open connections", "idle cleanup"):
         assert duty in lower, f"future ingress duties must mention {duty}"
 
 

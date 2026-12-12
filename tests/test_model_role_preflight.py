@@ -4,6 +4,7 @@ import json
 import os
 import runpy
 import shutil
+import traceback
 import urllib.request
 from pathlib import Path
 from unittest.mock import Mock
@@ -85,7 +86,8 @@ def test_route_warnings_flag_retry_and_tpm_headroom():
 
 def test_explicit_zero_tpm_is_unlimited_not_unknown():
     config = synthetic_config(["gemini/model"], ["openrouter/model"])
-    config["model_list"][0]["litellm_params"]["tpm"] = 0
+    for member in config["model_list"]:
+        member["litellm_params"]["tpm"] = 0
     detail = inspect_route(config, "tiny")
     assert detail["explicit_unlimited_tpm"] is True
     warnings = route_warnings(detail, context_limit=8192)
@@ -93,11 +95,97 @@ def test_explicit_zero_tpm_is_unlimited_not_unknown():
     assert not any("TPM_HEADROOM_UNKNOWN" in line for line in warnings)
 
 
+@pytest.mark.parametrize("retries", [None, 0, False, -1])
+@pytest.mark.parametrize("fallback", [True, False])
+def test_retry_count_and_fallback_are_reported_independently(retries, fallback):
+    config = synthetic_config(["first"], ["second"])
+    if not fallback:
+        del config["router_settings"]["fallbacks"]
+    if retries is not None:
+        config["router_settings"]["num_retries"] = retries
+    detail = inspect_route(config, "tiny")
+    expected = "0" if type(retries) is int and retries == 0 else "unknown"
+    warnings = route_warnings(detail, context_limit=512)
+    assert any(f"configured_router_retries={expected}" in line and f"fallback_enabled={fallback}" in line
+               for line in warnings)
+
+
+@pytest.mark.parametrize("cap", [0, 128, 4096])
+@pytest.mark.parametrize("missing", [None, False, -1, "unset"])
+def test_missing_fallback_limit_is_reported_alongside_known_limit(cap, missing):
+    config = synthetic_config(["first"], ["second"])
+    config["model_list"][0]["litellm_params"]["tpm"] = cap
+    if missing is not None:
+        config["model_list"][1]["litellm_params"]["tpm"] = missing
+    detail = inspect_route(config, "tiny")
+    warnings = route_warnings(detail, context_limit=512)
+    assert any("TPM_HEADROOM_UNKNOWN" in line for line in warnings)
+    assert not any("TPM_HEADROOM_UNLIMITED" in line for line in warnings)
+    assert any("TPM_HEADROOM_CAUTION" in line for line in warnings) == (cap == 128)
+
+
 def test_fallback_loop_is_bounded_without_infinite_iteration():
     config = synthetic_config(["gemini/model"], ["openrouter/model"])
     config["router_settings"]["fallbacks"].append({"tiny-fallback": ["tiny"]})
     result = inspect_route(config, "tiny")
     assert result["groups"] == ["tiny", "tiny-fallback"]
+
+
+def test_static_route_accounts_for_aliases_and_all_fallback_classes():
+    config = synthetic_config(["local/first"], ["remote/second"])
+    router = config["router_settings"]
+    router["model_group_alias"].update({"second": "tiny-fallback", "backup": "last"})
+    router["fallbacks"] = [
+        {"conversational": ["second"]}, {"tiny": ["extra"]}, {"tiny": ["other"]},
+        {"*": ["wild"]}, {"second": ["backup"]}, {"last": ["conversational"]},
+    ]
+    router["context_window_fallbacks"] = [{"tiny-fallback": ["long"]}]
+    router["content_policy_fallbacks"] = [{"last": ["policy"]}]
+    router["default_fallbacks"] = ["default-group"]
+    config["model_list"].append({"model_name": "last", "litellm_params": {"tpm": 42}})
+    detail = inspect_route(config, "conversational")
+    assert detail["resolved"] == "tiny"
+    assert len(detail["groups"]) == 9
+    assert set(detail["groups"]) == {
+        "tiny", "tiny-fallback", "extra", "other", "wild", "last", "long", "policy", "default-group",
+    }
+    assert detail["min_explicit_tpm"] == 42
+    assert detail["member_counts"]["long"] == 0
+    assert any("ROUTE_INCOMPLETE" in w for w in route_warnings(detail, context_limit=512))
+
+
+def test_other_settings_can_add_conditional_and_default_fallbacks():
+    config = synthetic_config([], [])
+    config["litellm_settings"] = {
+        "default_fallbacks": ["extra"],
+        "content_policy_fallbacks": [{"extra": ["policy"]}],
+    }
+    result = inspect_route(config, "tiny")
+    assert result["groups"] == ["tiny", "tiny-fallback", "extra", "policy"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("fallbacks", [{"tiny": "private-input"}]),
+    ("context_window_fallbacks", {"tiny": ["private-input"]}),
+    ("content_policy_fallbacks", [{"tiny": [{"model": "private-input"}]}]),
+    ("default_fallbacks", "private-input"),
+])
+def test_unsupported_fallback_shapes_stop_without_echoing_values(field, value):
+    config = synthetic_config([], [])
+    config["router_settings"][field] = value
+    with pytest.raises((RuntimeError, ValueError)) as exc:
+        inspect_route(config, "tiny")
+    assert "private-input" not in str(exc.value)
+
+
+def test_downstream_alias_loop_and_oversize_graph_are_rejected():
+    config = synthetic_config([], [])
+    config["router_settings"]["model_group_alias"] = {"tiny-fallback": "other", "other": "tiny-fallback"}
+    with pytest.raises(RuntimeError):
+        inspect_route(config, "tiny")
+    config["router_settings"] = {"fallbacks": [{"tiny": [f"group-{n}" for n in range(32)]}]}
+    with pytest.raises(RuntimeError):
+        inspect_route(config, "tiny")
 
 
 @pytest.fixture
@@ -191,3 +279,45 @@ def test_cli_reports_unusable_whisper_schema(run_cli, document):
     root = "http://127.0.0.1:19002"
     with pytest.raises(RuntimeError, match="STT OpenAPI metadata is missing the transcription schema"):
         run_cli({root + "/openapi.json": document}, f"STT_MODEL=whisper-1\nSTT_BASE_URL={root}\n")
+
+@pytest.mark.parametrize("document", [
+    None,
+    {"model_list": "private-fixture"},
+    {"model_list": ["private-fixture"]},
+    {"model_list": [{"model_name": "tiny", "litellm_params": "private-fixture"}]},
+    {"router_settings": {"model_group_alias": {"tiny": {"model": "private-fixture"}}}},
+])
+def test_invalid_route_shapes_return_a_sanitized_error(document):
+    with pytest.raises(RuntimeError, match="invalid LiteLLM") as raised:
+        inspect_route(document, "tiny")
+    assert "private-fixture" not in str(raised.value)
+
+
+def test_cli_missing_configuration_omits_the_operator_path(run_cli, tmp_path):
+    config = tmp_path / "open-litellm-private/litellm-config.local.yaml"
+    config.unlink()
+    with pytest.raises(RuntimeError, match="cannot read LiteLLM configuration") as raised:
+        run_cli({})
+    assert str(config) not in "".join(traceback.format_exception(raised.value))
+
+
+def test_cli_redacts_invalid_routing_yaml(run_cli, tmp_path, capsys):
+    config = tmp_path / "open-litellm-private/litellm-config.local.yaml"
+    config.write_text("model_list: [private-fixture, }")
+    with pytest.raises(RuntimeError, match="invalid LiteLLM configuration") as raised:
+        run_cli({})
+    rendered = "".join(traceback.format_exception(raised.value))
+    captured = capsys.readouterr()
+    assert "private-fixture" not in rendered + captured.out + captured.err
+
+
+def test_cli_lists_known_fallback_when_primary_is_dynamic(run_cli, tmp_path, capsys, default_metadata):
+    config = tmp_path / "open-litellm-private/litellm-config.local.yaml"
+    config.write_text(
+        "model_list: [{model_name: backup}]\n"
+        "router_settings: {fallbacks: [{fixture-route: [backup]}]}\n"
+    )
+    run_cli(default_metadata)
+    output = capsys.readouterr().out
+    assert "fixture-route:0,backup:1" in output
+    assert "ROUTE_INCOMPLETE" in output and "BILLING_HOLD" in output

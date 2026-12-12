@@ -49,53 +49,96 @@ def fetch_json(url: str):
         return json.load(res)
 
 
+def _route_name(value):
+    require(isinstance(value, str), "invalid LiteLLM group name")
+    return model_slug(value)
+
+
+def _fallback_edges(config, router):
+    """Union possible destinations. Static configuration cannot predict precedence."""
+    edges = {}
+    settings = config.get("litellm_settings")
+    for section in (router, {} if settings is None else settings):
+        require(isinstance(section, dict), "invalid LiteLLM routing settings")
+        for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks", "default_fallbacks"):
+            entries = section.get(field)
+            if entries is None:
+                continue
+            require(isinstance(entries, list), "invalid LiteLLM fallback list")
+            if field == "default_fallbacks":
+                entries = [{"*": entries}]
+            for entry in entries:
+                require(isinstance(entry, dict) and entry, "invalid LiteLLM fallback entry")
+                for source, targets in entry.items():
+                    source = "*" if source == "*" else _route_name(source)
+                    require(isinstance(targets, list), "invalid LiteLLM fallback targets")
+                    edges.setdefault(source, []).extend(_route_name(target) for target in targets)
+    return edges
+
+
+def _route_groups(role, aliases, edges):
+    """Trace both alias and group edges. Preserve missing static members as zero."""
+    pending = [_route_name(role)]
+    scheduled = set(pending)
+    reachable = []
+    fallback_exists = False
+    while pending:
+        name = pending.pop(0)
+        chain = [name]
+        while name in aliases:
+            require(len(chain) <= 16, "LiteLLM alias depth exceeded")
+            name = _route_name(aliases[name])
+            require(name not in chain, "cyclic LiteLLM model alias")
+            chain.append(name)
+        if not reachable:
+            chain.append("*")
+        if name not in reachable:
+            reachable.append(name)
+        for source in chain:
+            for target in edges.get(source, []):
+                fallback_exists = True
+                if target not in scheduled:
+                    require(len(scheduled) < 32, "unbounded LiteLLM fallback graph")
+                    scheduled.add(target)
+                    pending.append(target)
+    return reachable, fallback_exists
+
+
 def inspect_route(config, role: str):
     """Return static group/fallback metadata, without pinning a provider."""
+    require(isinstance(config, dict), "invalid LiteLLM configuration")
+    entries = config.get("model_list", [])
+    require(isinstance(entries, list), "invalid LiteLLM model list")
     groups = {}
-    for entry in config.get("model_list", []):
-        if not isinstance(entry, dict):
-            continue
+    for entry in entries:
+        require(isinstance(entry, dict), "invalid LiteLLM model entry")
         name = entry.get("model_name")
         if isinstance(name, str):
             groups.setdefault(name, []).append(entry)
     router = config.get("router_settings", {})
-    aliases = router.get("model_group_alias") or {}
+    require(isinstance(router, dict), "invalid LiteLLM router settings")
+    aliases = router.get("model_group_alias")
+    if aliases is None:
+        aliases = {}
     require(isinstance(aliases, dict), "invalid LiteLLM alias table")
-    resolved = role
-    visited = set()
-    for _ in range(16):
-        if resolved not in aliases:
-            break
-        require(resolved not in visited, "cyclic LiteLLM model alias")
-        visited.add(resolved)
-        resolved = model_slug(str(aliases[resolved]))
-    else:
-        raise RuntimeError("LiteLLM alias depth exceeded")
-    fallback_map = {}
-    for entry in router.get("fallbacks", []) or []:
-        if isinstance(entry, dict):
-            for source, targets in entry.items():
-                fallback_map[source] = list(targets) if isinstance(targets, list) else []
-    reachable = []
-    pending = [resolved]
-    while pending:
-        group = pending.pop(0)
-        if group in reachable:
-            continue
-        require(len(reachable) <= 32, "unbounded LiteLLM fallback graph")
-        reachable.append(group)
-        pending.extend(str(x) for x in fallback_map.get(group, []))
+    reachable, fallback_exists = _route_groups(role, aliases, _fallback_edges(config, router))
+    resolved = reachable[0]
     configured_tpms = []
     explicit_unlimited_tpm = False
+    # A limit on one deployment tells us nothing about an unconfigured fallback.
+    unknown_tpm = any(not groups.get(group) for group in reachable)
     for group in reachable:
         for entry in groups.get(group, []):
-            params = entry.get("litellm_params") or {}
+            params = entry.get("litellm_params", {})
+            require(isinstance(params, dict), "invalid LiteLLM model parameters")
             tpm = params.get("tpm")
             if type(tpm) is int and tpm >= 0:
                 if tpm == 0:
                     explicit_unlimited_tpm = True
                 else:
                     configured_tpms.append(tpm)
+            else:
+                unknown_tpm = True
     retries = router.get("num_retries")
     detail = {
         "role": role,
@@ -103,10 +146,11 @@ def inspect_route(config, role: str):
         "groups": reachable,
         "member_counts": {g: len(groups.get(g, [])) for g in reachable},
         "config_found": bool(groups.get(resolved, [])),
-        "fallback_exists": len(reachable) > 1,
+        "fallback_exists": fallback_exists,
         "router_retries": retries if type(retries) is int and retries >= 0 else None,
         "min_explicit_tpm": min(configured_tpms) if configured_tpms else None,
         "explicit_unlimited_tpm": explicit_unlimited_tpm,
+        "unknown_tpm": unknown_tpm,
     }
     # Provider pricing cannot be established from static LiteLLM config, even
     # if the group is called "tiny" or provider names include ":free".
@@ -116,24 +160,26 @@ def inspect_route(config, role: str):
 def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
     """Report gateway retry/fallback and explicit TPM headroom without inference."""
     warnings = []
+    if any(count == 0 for count in detail.get("member_counts", {}).values()):
+        warnings.append("ROUTE_INCOMPLETE: a possible group has no static members. Verify runtime routing.")
     retries = detail.get("router_retries")
-    if retries is not None:
-        warnings.append(
-            "ROUTER_RETRY_CAUTION: configured_router_retries=" + str(retries) +
-            " fallback_enabled=" + str(detail.get("fallback_exists", False)) +
-            "; Pipecat max_retries=0 does not disable gateway retry/fallback"
-        )
+    fallback = detail.get("fallback_exists", False)
+    count = "unknown" if retries is None else str(retries)
+    warnings.append(
+        f"ROUTER_RETRY_CAUTION: configured_router_retries={count} fallback_enabled={fallback}. "
+        "Pipecat max_retries=0 does not disable gateway retries or fallbacks."
+    )
     tpm = detail.get("min_explicit_tpm")
     if tpm is not None and context_limit >= tpm:
         warnings.append(
             f"TPM_HEADROOM_CAUTION: configured_context_ceiling={context_limit} "
             f"lowest_explicit_route_tpm={tpm}; full-context requests can approach/exceed minute quota"
         )
+    unlimited = detail.get("explicit_unlimited_tpm")
+    if detail.get("unknown_tpm") or (tpm is None and not unlimited):
+        warnings.append("TPM_HEADROOM_UNKNOWN: at least one possible route has no known TPM limit")
     elif tpm is None:
-        if detail.get("explicit_unlimited_tpm"):
-            warnings.append("TPM_HEADROOM_UNLIMITED: an explicit tpm=0 route declares no per-minute cap")
-        else:
-            warnings.append("TPM_HEADROOM_UNKNOWN: reachable model TPM caps are not all explicitly configured")
+        warnings.append("TPM_HEADROOM_UNLIMITED: all listed members explicitly configure tpm=0")
     return warnings
 
 
@@ -172,13 +218,18 @@ def main():
     published = fetch_json(gateway + "/models")
     require(any(x.get("id") == role for x in published.get("data", [])),
             f"Selected LiteLLM role {role!r} is not advertised")
-    config = yaml.safe_load(GATEWAY_CONFIG.read_text())
+    try:
+        config = yaml.safe_load(GATEWAY_CONFIG.read_text(encoding="utf-8"))
+    except OSError:
+        raise RuntimeError("cannot read LiteLLM configuration") from None
+    except (yaml.YAMLError, UnicodeError):
+        # Parser exceptions can contain excerpts from the operator configuration.
+        raise RuntimeError("invalid LiteLLM configuration") from None
     detail = inspect_route(config, role)
     print(f"LITELLM_ROLE PASS slug={role} local_gateway={gateway} (GET /models only)")
-    if detail["config_found"]:
-        print("LITELLM_CONFIG_ROUTE OBSERVED groups=" +
-              ",".join(f"{g}:{detail['member_counts'][g]}" for g in detail["groups"]))
-    else:
+    counts = ",".join(f"{group}:{size}" for group, size in detail["member_counts"].items())
+    print(f"LITELLM_CONFIG_ROUTE OBSERVED groups={counts}")
+    if not detail["config_found"]:
         print("LITELLM_CONFIG_ROUTE CAUTION: role advertised at runtime but absent from static group map; check database aliases")
     print("BILLING_HOLD: LiteLLM may send requests to cloud providers; zero-cost eligibility of all selected/fallback members is UNVERIFIED")
     for warning in route_warnings(detail, context_limit=int(os.getenv("LLM_CONTEXT_TOKENS", "8192"))):
