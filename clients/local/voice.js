@@ -10,11 +10,21 @@ const turnNotice = document.querySelector("#turn-notice");
 const playbackNotice = document.querySelector("#playback-notice");
 let current = null;
 
-function stop(session, message) {
+function setStatus(state, message) {
+  statusText.dataset.state = state;
+  statusText.textContent = message;
+}
+
+function hidePlayback() {
+  if (document.activeElement === playButton) connectButton.focus();
+  playButton.hidden = true;
+  playbackNotice.textContent = "";
+}
+
+function stop(session, message, state = "error") {
   if (session !== current || !session) return;
   current = null;
   turnNotice.textContent = "";
-  playbackNotice.textContent = "";
   recordOption.disabled = false;
   recordOption.checked = false;
   session.controller.abort();
@@ -25,9 +35,9 @@ function stop(session, message) {
   session.peer?.close();
   reply.pause();
   reply.srcObject = null;
-  playButton.hidden = true;
   connectButton.textContent = "Connect";
-  statusText.textContent = message;
+  setStatus(state, message);
+  hidePlayback();
 }
 
 function waitForIce(peer, signal) {
@@ -67,15 +77,13 @@ async function playReply(session, manual = false) {
     return;
   }
   if (current !== session || attempt !== session.playbackAttempt) return;
-  if (document.activeElement === playButton) connectButton.focus();
-  playButton.hidden = true;
-  playbackNotice.textContent = "";
+  hidePlayback();
 }
 
 async function connect() {
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
     recordOption.checked = false;
-    statusText.textContent = "Voice requires WebRTC and microphone access. Open this page on localhost or HTTPS.";
+    setStatus("error", "Voice requires WebRTC and microphone access. Open this page on localhost or HTTPS.");
     return;
   }
   // Freeze consent before the permission dialog or a late configuration response.
@@ -87,7 +95,7 @@ async function connect() {
   const signal = session.controller.signal;
   current = session;
   connectButton.textContent = "Disconnect";
-  statusText.textContent = "Waiting for microphone permission…";
+  setStatus("connecting", "Waiting for microphone permission…");
   session.deadline = setTimeout(() => stop(session, "Connection timed out. Connect to try again."), 30000);
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio: true, video: false});
@@ -112,7 +120,7 @@ async function connect() {
     peer.onconnectionstatechange = () => {
       if (current !== session) return;
       if (peer.connectionState === "connected" && !session.ready) {
-        statusText.textContent = "Peer connected. Waiting for the assistant…";
+        setStatus("connecting", "Peer connected. Waiting for the assistant…");
       } else if (["failed", "disconnected", "closed"].includes(peer.connectionState)) {
         stop(session, "Connection lost. Connect to try again.");
       }
@@ -134,7 +142,7 @@ async function connect() {
       if (message.type === "bot-ready" && message.id === requestId) {
         session.ready = true;
         clearTimeout(session.deadline);
-        statusText.textContent = "Ready to talk";
+        setStatus("ready", "Ready to talk");
       } else if ((message.type === "error" && message.data?.fatal) ||
                  (message.type === "error-response" && message.id === requestId)) {
         stop(session, "The assistant could not continue. Connect to try again.");
@@ -144,7 +152,7 @@ async function connect() {
         turnNotice.textContent = "";
       }
     };
-    statusText.textContent = "Connecting…";
+    setStatus("connecting", "Connecting…");
     const offer = await peer.createOffer();
     signal.throwIfAborted();
     await peer.setLocalDescription(offer);
@@ -188,13 +196,13 @@ fetch(new URL("recordings-config", window.location.href), {
   .catch(() => { recordLabel.hidden = true; });
 
 connectButton.addEventListener("click", () => {
-  if (current) stop(current, "Disconnected");
+  if (current) stop(current, "Disconnected", "idle");
   else void connect();
 });
 playButton.addEventListener("click", () => { if (current) void playReply(current, true); });
 window.addEventListener("pagehide", () => {
   recordOption.checked = false;
-  stop(current, "Disconnected");
+  stop(current, "Disconnected", "idle");
 });
 window.addEventListener("pageshow", () => {
   if (!current) recordOption.checked = false;

@@ -14,6 +14,10 @@ The [Windows1 loopback canary guide](docs/WINDOWS1-REACHY-CANARY.md) covers the 
 
 ## Browser preview
 
+The same `/local/` page adapts to your device. **Orbit** puts a large microphone button in the centre on phones and touch-first kiosks. **Studio** uses two columns on screens at least 52rem wide with a fine pointer and hover support. Resizing keeps the current call, recording choice and playback controls intact. The waveform is decorative. **Ready to talk** appears only once the assistant confirms the session.
+
+The screenshot below shows the earlier layout.
+
 ![Pipecat LAN local voice page showing Ready to talk and a Disconnect button](docs/media/local-voice-ready.png)
 
 Historical `synthetic_fake_microphone` screenshot: Chromium reached **Ready to talk** on `/local/` in an isolated loopback session. The separate [reproducible synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page JavaScript with mocked browser APIs in Node. It checks the status transitions, offer target, matching ready acknowledgement, reply-track handling, autoplay recovery and teardown. It does not replay Chromium or verify audio packets, audible playback or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan-private/issues/23), [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53)).

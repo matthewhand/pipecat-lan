@@ -1,18 +1,291 @@
-:root { color-scheme: dark; font-family: system-ui, sans-serif; }
-* { box-sizing: border-box; }
-body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 1.25rem; color: #eef5f4; background: #111a1b; }
-main { width: min(100%, 32rem); padding: clamp(1.5rem, 5vw, 3rem); border: 1px solid #425452; border-radius: 1.25rem; background: #192526; }
-.product { color: #a9d7cd; font-weight: 650; margin: 0 0 .5rem; }
-h1 { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.1; margin: 0; }
-.intro { color: #d1dfdd; line-height: 1.55; margin: 1rem 0 2rem; }
-.session { border-top: 1px solid #425452; }
-#status { min-height: 1.5em; line-height: 1.5; }
-button { width: 100%; min-height: 3.25rem; padding: .7rem 1rem; border: 0; border-radius: .6rem; color: #102322; background: #a3ecda; font: inherit; font-weight: 700; cursor: pointer; }
-button:focus-visible { outline: .2rem solid white; outline-offset: .25rem; }
-#play { margin-top: .8rem; color: #eef5f4; background: #354a4a; }
+:root {
+  color-scheme: light;
+  font-family: "DM Sans", system-ui, sans-serif;
+  line-height: 1.5;
+  color: #18285b;
+  background: radial-gradient(ellipse at 50% 40%, #fff, #ecf1ff 55%, #d0ddff);
+  --muted: #46537b;
+  --accent: #2846d3;
+  --warning: #863411;
+}
 
-#record-option:not([hidden]) { display: block; margin-bottom: 1.25rem; line-height: 1.5; cursor: pointer; }
-#record-transcript { margin: 0 .35rem 0 0; accent-color: #a3ecda; }
-#record-option small { display: block; margin: .3rem 0 0 1.45rem; color: #d1dfdd; }
-#turn-notice, #playback-notice { color: #ffdda9; line-height: 1.5; }
-#turn-notice:empty, #playback-notice:empty { margin: 0; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, p { margin: 0; }
+
+body {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(1rem, 4vmin, 3rem);
+  place-items: center;
+}
+
+main { width: min(100%, 31rem); text-align: center; }
+header, .session { min-width: 0; }
+
+.product {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: -.02em;
+}
+
+/* The mark and studio waveform are static artwork, independent of audio input. */
+.mark {
+  width: 2rem;
+  height: 1.6rem;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 3px, transparent 3px 6px);
+  clip-path: polygon(0 36%, 15% 36%, 15% 14%, 33% 14%, 33% 0, 51% 0, 51% 24%,
+    70% 24%, 70% 10%, 88% 10%, 88% 36%, 100% 36%, 100% 64%, 88% 64%, 88% 90%,
+    70% 90%, 70% 76%, 51% 76%, 51% 100%, 33% 100%, 33% 86%, 15% 86%, 15% 64%, 0 64%);
+}
+
+h1 {
+  font-size: clamp(2rem, 7vw, 2.6rem);
+  line-height: 1.1;
+  letter-spacing: -.055em;
+  margin: .8rem 0 .6rem;
+}
+
+.intro { max-width: 33ch; margin-inline: auto; color: var(--muted); }
+.wave { display: none; }
+
+.session {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+button, input { font: inherit; cursor: pointer; }
+button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+button:focus-visible, input:focus-visible {
+  outline: .2rem solid var(--accent);
+  outline-offset: .35rem;
+}
+
+#status {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  max-width: 100%;
+  line-height: 1.4;
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: -.02em;
+  overflow-wrap: anywhere;
+}
+
+#status::before {
+  content: "";
+  flex: none;
+  width: .65rem;
+  height: .65rem;
+  border-radius: 50%;
+  background: #7884a0;
+}
+
+#status[data-state="connecting"]::before { background: #ac6c0d; }
+#status[data-state="ready"]::before { background: #12825b; box-shadow: 0 0 0 4px #28b88525; }
+#status[data-state="error"]::before { background: #c34528; }
+
+/* Leave empty live regions in the accessibility tree before the first message. */
+#turn-notice:not(:empty), #playback-notice:not(:empty) { margin-top: .8rem; }
+#turn-notice, #playback-notice {
+  color: var(--warning);
+  max-width: 40ch;
+  overflow-wrap: anywhere;
+}
+
+#record-option {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  width: min(100%, 24rem);
+  margin-top: 1.5rem;
+  padding: 1rem;
+  text-align: left;
+  font-size: .9375rem;
+  font-weight: 650;
+  border: 1px solid #bfceee;
+  border-radius: 1rem;
+  background: #ffffff99;
+  cursor: pointer;
+}
+
+#record-option small {
+  display: block;
+  font-size: .875rem;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: .3rem;
+}
+
+#record-transcript { flex: none; width: 1.2rem; height: 1.2rem; margin: .1rem 0 0; accent-color: var(--accent); }
+#record-option:has(:disabled), #record-transcript:disabled { cursor: default; }
+
+/* Orbit uses a single action through permission, negotiation and playback. */
+#connect {
+  order: -1;
+  position: relative;
+  flex-direction: column;
+  width: 10rem;
+  width: clamp(8.75rem, min(43vw, 25svh), 12rem);
+  aspect-ratio: 1;
+  margin: clamp(3.1rem, 7svh, 4.5rem) auto;
+  gap: 1rem;
+  border-radius: 50%;
+  color: white;
+  background: linear-gradient(160deg, #4971ed, #243fc5 85%);
+  box-shadow: inset 0 2px 3px #ffffff66, 0 10px 30px #3143b844,
+    0 0 0 10px #f1f6ff, 0 0 0 11px #bed0ff, 0 0 0 24px #e2eaff88, 0 0 0 25px #c5d4fc;
+}
+
+#connect::after {
+  content: "";
+  position: absolute;
+  inset: -36px;
+  border: 2px dotted #a5baf9;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* Draw the microphone on the button so changing its text keeps the icon. */
+#connect::before {
+  content: "";
+  width: 1em;
+  height: 1.4em;
+  font-size: 1.65rem;
+  background:
+    radial-gradient(ellipse .26em .26em at 50% .26em, currentColor 97%, transparent 100%),
+    linear-gradient(currentColor 0 0) center .25em / .52em .41em no-repeat,
+    radial-gradient(ellipse .26em .26em at 50% .65em, currentColor 97%, transparent 100%),
+    radial-gradient(circle at center .65em, transparent .38em, currentColor .39em .49em, transparent .5em)
+      center bottom / 100% 100% no-repeat,
+    linear-gradient(currentColor 0 0) center bottom / .12em .33em no-repeat;
+  clip-path: polygon(20% 0, 80% 0, 80% 40%, 100% 40%, 100% 100%, 0 100%, 0 40%, 20% 40%);
+}
+
+#status:is([data-state="ready"], [data-state="connecting"]) ~ #connect {
+  background: linear-gradient(155deg, #293b78, #122154);
+}
+
+#status:is([data-state="ready"], [data-state="connecting"]) ~ #connect::before {
+  width: .88em;
+  height: .88em;
+  background: currentColor;
+  border-radius: .18em;
+  clip-path: none;
+}
+
+#play {
+  margin-top: .9rem;
+  width: min(100%, 21rem);
+  min-height: 3rem;
+  padding: .7rem 1rem;
+  border: 1px solid;
+  border-radius: 2rem;
+}
+#play::before { content: ""; border: .32em solid transparent; border-left: .55em solid currentColor; }
+@media (hover: hover) { button:hover { filter: brightness(1.09); } }
+button:active { transform: translateY(1px); }
+
+/* Keep wide touch kiosks in Orbit. Resizing never replaces the WebRTC controls. */
+@media (min-width: 52rem) and (hover: hover) and (pointer: fine) {
+  :root {
+    color: #231e18;
+    background: #f7f2e6;
+    --muted: #574e43;
+    --accent: #bf3c1b;
+    --warning: #962d12;
+  }
+
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 9%;
+    width: min(100%, 64rem);
+    text-align: left;
+  }
+
+  .product {
+    justify-content: start;
+    color: inherit;
+    font-size: .9rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+  }
+
+  h1 {
+    margin: 1.4rem 0 1rem;
+    font-family: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+    font-size: clamp(4rem, 7.8vw, 6.8rem);
+    font-weight: 900;
+    letter-spacing: -.018em;
+    line-height: .92;
+    text-transform: uppercase;
+    transform: scaleX(.91);
+    transform-origin: left;
+  }
+
+  h1 span { display: block; }
+  .intro { margin: 0; font-size: 1.1rem; }
+  .wave {
+    display: block;
+    height: clamp(4.5rem, 13vh, 8rem);
+    margin-top: 2.1rem;
+    background: repeating-linear-gradient(90deg, #d84926 0 1%, transparent 1% 1.8%);
+    clip-path: polygon(0 48%, 7% 46%, 10% 38%, 14% 45%, 20% 36%, 21% 42%, 26% 20%,
+      30% 32%, 32% 17%, 37% 41%, 40% 26%, 43% 36%, 48% 7%, 51% 15%, 54% 0,
+      60% 34%, 63% 28%, 66% 39%, 70% 15%, 75% 29%, 79% 21%, 84% 44%, 90% 36%,
+      95% 47%, 100% 48%, 100% 52%, 95% 53%, 90% 64%, 84% 56%, 79% 79%, 75% 71%,
+      70% 85%, 66% 61%, 63% 72%, 60% 66%, 54% 100%, 51% 85%, 48% 93%, 43% 64%,
+      40% 74%, 37% 59%, 32% 83%, 30% 68%, 26% 80%, 21% 58%, 20% 64%, 14% 55%,
+      10% 62%, 7% 54%, 0 52%);
+  }
+
+  .session { align-items: stretch; }
+  #status {
+    border-block: 2px solid currentColor;
+    border-bottom: 1px solid #b4aa99;
+    padding-block: 1.3rem;
+    font-size: 1.25rem;
+  }
+  #status[data-state="idle"]::before { background: #837e74; }
+  #record-option { padding: 0; width: 100%; border: 0; background: none; font-size: 1rem; }
+  #connect {
+    order: 0;
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    width: 100%;
+    aspect-ratio: auto;
+    min-height: 4rem;
+    padding: 1rem 1.4rem;
+    margin: 1.5rem 0 0;
+    border-radius: .25rem;
+    background: #25231e;
+    box-shadow: none;
+    font-size: 1.125rem;
+  }
+  #connect::after { display: none; }
+  #connect::before { color: #ff8a61; font-size: 1.1rem; }
+  #status:is([data-state="ready"], [data-state="connecting"]) ~ #connect { background: #ad351a; }
+  #status:is([data-state="ready"], [data-state="connecting"]) ~ #connect::before { color: white; }
+  #play { width: 100%; border-radius: .25rem; }
+}
