@@ -1,0 +1,15 @@
+{
+  "issue": 55,
+  "evidence": "configuration_review_only",
+  "profile": "Ubuntu-Max",
+  "alias": "flash-lite",
+  "configured_group": "gemini-3.5-flash-lite",
+  "configured_provider": "Gemini",
+  "explicit_alias_group_or_wildcard_fallbacks": [],
+  "effective_route": "unverified",
+  "cost": "unverified",
+  "owner_signoff": "pending",
+  "model_calls": 0,
+  "operator_reference": "mvp-review-e5rb7ivy/flash-lite-review.json",
+  "sha256": "96d56154eb13a86d762a09e28bf1828fafec88c859ad839f728033a41fb5a1e2"
+}

@@ -1,4 +1,5 @@
 """Fixture-only checks for the single consolidated deploy configuration."""
+import ast
 from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.error import URLError
@@ -97,12 +98,29 @@ def test_doctor_probes_stt_profile_and_reports_failure(monkeypatch, model, suffi
     assert opener.open.call_args_list[1].args == (base + suffix,)
 
 
-def test_dockerfile_copies_every_runtime_module():
-    dockerfile = (ROOT / "Dockerfile").read_text()
-    for module in ("bot.py", "client_tools.py", "client_admission.py", "config.py", "healthcheck.py", "hub_tts.py",
-                   "lan_transport.py", "raw_pcm_serializer.py", "raw_ws_control.py",
-                   "readiness.py", "vision_tool.py", "voice_policy.py", "voice_telemetry.py"):
-        assert module in dockerfile, module
+@pytest.mark.parametrize("recipe", ["Dockerfile", "Dockerfile.ming-offline"])
+def test_dockerfile_copies_every_runtime_module(recipe):
+    # A cached base can hide a missing module. Check both entry points and
+    # their transitive local imports against this recipe's own COPY lines.
+    pending = ["bot", "healthcheck"]
+    modules = set()
+    while pending:
+        name = pending.pop()
+        source = ROOT / f"{name}.py"
+        if name in modules or not source.is_file():
+            continue
+        modules.add(name)
+        for node in ast.walk(ast.parse(source.read_text())):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                pending.append(node.module.split(".")[0])
+            elif isinstance(node, ast.Import):
+                pending.extend(alias.name.split(".")[0] for alias in node.names)
+
+    lines = (ROOT / recipe).read_text().splitlines()
+    copied = {path for line in lines if line.startswith("COPY ") and line.endswith(" ./")
+              for path in line.split()[1:-1]}
+    assert {f"{name}.py" for name in modules} <= copied
+    assert "COPY clients/local/ ./clients/local/" in lines
 
 
 def test_single_service_keeps_smallwebrtc_on_lan_port():

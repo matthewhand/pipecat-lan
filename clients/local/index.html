@@ -15,12 +15,16 @@
     <p class="intro">Connect your microphone to speak with the voice assistant.</p>
     <div class="session">
       <p id="status" role="status" aria-live="polite">Disconnected</p>
-      <label id="record-option" hidden><input id="record-transcript" type="checkbox">
-        Transcribe this session after disconnecting
+      <p id="turn-notice" role="status"></p>
+      <label id="record-option" hidden>
+        <input id="record-transcript" type="checkbox" autocomplete="off">
+        Record my microphone for transcription
+        <small>Up to 10 minutes of audio will be sent to the transcription hub when this session ends.</small>
       </label>
       <button id="connect" type="button">Connect</button>
     </div>
     <audio id="reply" autoplay></audio>
+    <p id="playback-notice" role="status"></p>
     <button id="play" type="button" hidden>Play reply audio</button>
   </main>
 </body>

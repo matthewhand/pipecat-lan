@@ -111,7 +111,7 @@ def test_bad_limits_rejected():
 def test_cooldown_header_bounded_and_no_sleep():
     assert _cooldown_seconds(fake_429("3600"),60)==120
     assert _cooldown_seconds(fake_429("3"),60)==3
-    assert _cooldown_seconds(fake_429("bad-header"),60)==60
+    assert _cooldown_seconds(fake_429("bad-header"), 300) == 300
 
 
 def test_rate_limit_one_call_then_circuit_breaker():
@@ -133,7 +133,8 @@ def test_rate_limit_one_call_then_circuit_breaker():
     asyncio.run(perform())
 
 
-def test_litellm_pre_call_429_recovers_across_sessions(monkeypatch):
+@pytest.mark.parametrize("cooldown", [60, 300])
+def test_litellm_pre_call_429_recovers_across_sessions(monkeypatch, cooldown):
     calls = []
     now = 100.0
 
@@ -162,7 +163,7 @@ def test_litellm_pre_call_429_recovers_across_sessions(monkeypatch):
         monkeypatch.setattr(vp, "_blocked_until", 0.0)
         # Limit the fake clock to the voice guard. asyncio keeps its actual time.
         monkeypatch.setattr(vp, "time", SimpleNamespace(monotonic=lambda: now))
-        first, reconnect = [make_service(litellm_fail_fast=True) for _ in range(2)]
+        first, reconnect = [make_service(litellm_fail_fast=True, cooldown_seconds=cooldown) for _ in range(2)]
         async with AsyncOpenAI(
             api_key="fictional-not-real", base_url="http://127.0.0.1:8000/v1",
             max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
@@ -176,21 +177,50 @@ def test_litellm_pre_call_429_recovers_across_sessions(monkeypatch):
             await first._process_context(ctx)
             first.push_error.assert_awaited_once_with(
                 error_msg="Voice LLM rate-limited; cooldown active", category=ErrorCategory.APPLICATION)
-            assert vp._blocked_until == 160.0
+            assert vp._blocked_until == 100.0 + cooldown
             assert len(calls) == 1
 
-            now = 159.9
+            now = 100.0 + cooldown - 0.1
             await reconnect._process_context(ctx)
             reconnect.push_error.assert_awaited_once_with(
                 error_msg="Voice LLM is cooling down after rate limiting", category=ErrorCategory.APPLICATION)
             assert len(calls) == 1
 
-            now = 160.0
+            now = 100.0 + cooldown
             await reconnect._process_context(ctx)
             assert len(calls) == 2
             assert reconnect.push_error.await_count == 1
             assert any(isinstance(call.args[0], LLMTextFrame) and call.args[0].text == "Yellow."
                        for call in reconnect.push_frame.await_args_list)
+
+    asyncio.run(perform())
+
+
+def test_queue_slot_stays_reserved_until_the_waiter_resumes(monkeypatch):
+    async def perform():
+        lock = asyncio.Lock()
+        await lock.acquire()
+        monkeypatch.setattr(vp, "_TURN_LOCK", lock)
+        monkeypatch.setattr(vp, "_waiting_turns", 0)
+        monkeypatch.setattr(vp, "_blocked_until", 0.0)
+        queued, newcomer = make_service(), make_service()
+        newcomer.push_error = AsyncMock()
+        backend = AsyncMock()
+        with patch.object(OpenAILLMService, "_process_context", backend):
+            pending = asyncio.create_task(queued._process_context(
+                context_for({"role": "user", "content": "queued"})))
+            await asyncio.sleep(0)
+            assert vp._waiting_turns == 1
+            # Enter before the woken waiter gets the event loop back.
+            lock.release()
+            await newcomer._process_context(context_for({"role": "user", "content": "new"}))
+            await asyncio.wait_for(pending, timeout=1)
+        newcomer.push_error.assert_awaited_once()
+        assert "already waiting" in newcomer.push_error.await_args.kwargs["error_msg"]
+        backend.assert_awaited_once()
+        assert not lock.locked() and vp._waiting_turns == 0
+        await queued._client.close()
+        await newcomer._client.close()
 
     asyncio.run(perform())
 

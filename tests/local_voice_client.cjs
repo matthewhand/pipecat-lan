@@ -20,7 +20,8 @@ function microphone() {
 function browser(grant, options = {}) {
   const window = new EventTarget();
   window.location = {href: options.href || "https://voice.invalid/local/"};
-  const elements = new Map(["#connect", "#reply", "#play", "#status", "#record-option", "#record-transcript"].map(name => [name, new EventTarget()]));
+  const elements = new Map(["#connect", "#reply", "#play", "#status", "#record-option", "#record-transcript", "#turn-notice", "#playback-notice"].map(name => [name, new EventTarget()]));
+  elements.get("#record-option").hidden = true;
   const audio = elements.get("#reply");
   audio.pause = () => {};
   audio.play = async () => {
@@ -72,7 +73,11 @@ function browser(grant, options = {}) {
     clearTimeout: id => deadlines.delete(id),
     setInterval: () => 1, clearInterval: () => {},
     fetch: async (url, init) => {
-      if (String(url).endsWith("recordings-config")) return {ok: true, json: async () => ({enabled: options.recordingsEnabled === true})};
+      if (String(url).endsWith("recordings-config")) {
+        if (options.configFailure) throw Error("Config unavailable");
+        if (options.configPending) return options.configPending.promise;
+        return {ok: true, json: async () => ({enabled: options.recordingsEnabled === true})};
+      }
       const status = options.offerStatuses?.[offers.length] ?? 200;
       offers.push({url, init});
       if (status !== 200) return {ok: false, status};
@@ -413,6 +418,10 @@ test("nonfatal assistant error leaves the ready session active until disconnect"
     assert.equal(ui.peer.connectionState, "connected");
     assert.equal(ui.peer.channel.readyState, "open");
     assert.equal(reply.srcObject, stream);
+    const notice = ui.elements.get("#turn-notice");
+    assert.match(notice.textContent, /try again/i);
+    ui.peer.channel.onmessage({data: JSON.stringify({label, type: "bot-started-speaking"})});
+    assert.equal(notice.textContent, "");
     assert.equal(ui.offers[0].init.signal.aborted, false);
 
     ui.click("#connect");
@@ -475,4 +484,102 @@ test("opt-in recording option appears only when recordings are enabled and joins
   assert.equal(plain.offers.length, 1);
   assert.deepEqual(JSON.parse(plain.offers[0].init.body), {type: "offer", sdp: "fixture-offer"});
   plain.click("#connect");
+});
+
+test("restoring an idle page clears the previous microphone recording choice", async () => {
+  const ui = browser(async () => microphone(), {recordingsEnabled: true});
+  await settle();
+  const box = ui.elements.get("#record-transcript");
+  box.checked = true;
+  ui.window.dispatchEvent(new Event("pagehide"));
+  assert.equal(box.checked, false);
+  box.checked = true; // Browser form restoration on back/forward navigation.
+  ui.window.dispatchEvent(new Event("pageshow"));
+  assert.equal(box.checked, false);
+  ui.click("#connect");
+  await settle();
+  assert.equal(JSON.parse(ui.offers[0].init.body).request_data, undefined);
+  ui.click("#connect");
+});
+
+test("hidden or late recording configuration cannot opt a connection in", async () => {
+  for (const options of [{}, {configFailure: true}, {configPending: deferred()}]) {
+    const grant = deferred();
+    const ui = browser(() => grant.promise, options);
+    await settle();
+    const box = ui.elements.get("#record-transcript");
+    box.checked = true;
+    ui.click("#connect");
+    options.configPending?.resolve({ok: true, json: async () => ({enabled: true})});
+    await settle();
+    assert.equal(box.disabled, true);
+    grant.resolve(microphone());
+    await settle();
+    assert.equal(JSON.parse(ui.offers[0].init.body).request_data, undefined);
+    ui.click("#connect");
+  }
+});
+
+test("the recording choice is fixed at Connect and resets on a failed offer", async () => {
+  const grant = deferred();
+  const ui = browser(() => grant.promise, {recordingsEnabled: true, offerStatuses: [503, 200]});
+  await settle();
+  const box = ui.elements.get("#record-transcript");
+  box.checked = true;
+  ui.click("#connect");
+  assert.equal(box.disabled, true);
+  box.checked = false;
+  grant.resolve(microphone());
+  await settle();
+  assert.equal(JSON.parse(ui.offers[0].init.body).request_data.record_transcript, true);
+  assert.equal(box.checked, false);
+  assert.equal(box.disabled, false);
+  ui.click("#connect");
+  await settle();
+  assert.equal(JSON.parse(ui.offers[1].init.body).request_data, undefined);
+  ui.click("#connect");
+});
+
+test("only the newest reply track controls playback recovery", async () => {
+  for (const blocked of [true, false]) {
+    const holds = [];
+    const ui = browser(async () => microphone(), {holdPlayback: holds});
+    ui.click("#connect");
+    await settle();
+    ui.peer.ontrack({track: {kind: "audio"}});
+    ui.peer.ontrack({track: {kind: "audio"}});
+    if (blocked) {
+      holds[1].reject(Error("blocked"));
+      await settle();
+      holds[0].resolve();
+    } else {
+      holds[1].resolve();
+      await settle();
+      holds[0].reject(Error("obsolete track"));
+    }
+    await settle();
+    assert.equal(ui.elements.get("#play").hidden, !blocked);
+    const notice = ui.elements.get("#playback-notice");
+    assert.equal(Boolean(notice.textContent), blocked);
+    if (blocked) {
+      ui.click("#play");
+      holds[2].reject(Error("still blocked"));
+      await settle();
+      assert.match(notice.textContent, /try again/i);
+    }
+    ui.click("#connect");
+    assert.equal(notice.textContent, "");
+  }
+});
+
+test("a browser without WebRTC clears recording consent before a retry", async () => {
+  const ui = browser(async () => microphone(), {recordingsEnabled: true});
+  await settle();
+  const box = ui.elements.get("#record-transcript");
+  box.checked = true;
+  ui.window.RTCPeerConnection = undefined;
+  ui.click("#connect");
+  assert.equal(box.checked, false);
+  assert.equal(ui.offers.length, 0);
+  assert.match(ui.status(), /WebRTC/);
 });

@@ -89,6 +89,16 @@ For an approved local session, use a spare loopback port. Open [the local voice 
 
 The Ubuntu-Max Compose service has its own bind address and port. LAN browser microphone access requires a secure browser origin, an access policy and working WebRTC connectivity. For the owner’s [physical acceptance record (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23), note the source revision and image, browser and device, whether a spoken input produced an audible reply on the physical speaker, and whether reconnect recovered. Record the LAN access and rollback decision separately.
 
+### Optional microphone transcription
+
+When the operator configures `PIPECAT_RECORDINGS_HUB_URL` as a loopback HTTP
+origin with an explicit port, `/local/` offers a per-connection checkbox.
+Select it before Connect to capture the first ten minutes of mono microphone
+audio. Assistant replies are excluded. Capture stops at the limit. The
+session sends the buffered audio to the hub for transcription when it ends.
+The choice resets on disconnect or failure. Hub submission is best effort and
+the page does not display a transcript.
+
 ### Operator diagnostics
 
 - `.venv/bin/python doctor.py` performs credential-free metadata GETs for the gateway, STT and TTS endpoints and an auxiliary ASR hub (`ASR_HUB_BASE_URL`, default port 18080). An unavailable auxiliary hub also gives a nonzero exit.
@@ -112,7 +122,8 @@ The Ubuntu-Max Compose service has its own bind address and port. LAN browser mi
 - When a route reaches capacity, LiteLLM can return HTTP 429 with
   "No deployments available for selected model." Pipecat reports a nonfatal
   application error and keeps the session open. The per-process cooldown uses
-  the gateway's numeric `Retry-After` when provided, or defaults to 60 seconds.
+  a positive numeric `Retry-After` bounded to 1–120 seconds. With a missing or
+  invalid header it uses `LLM_429_COOLDOWN_SECONDS` (30–300, default 60).
   Turns during cooldown skip the model request, even across a reconnect.
 - See [P0.5 audit](docs/archive/P0.5-AUDIT-2026-10-25.md). The owner subsequently approved paid inference through tiny; the group can route recognized speech to cloud providers.
 
@@ -181,7 +192,7 @@ Qwen3 VoiceDesign model, hub URL and instructions.
 - LiteLLM routing groups may send recognized speech to a cloud backend, even though Pipecat connects to a local gateway.
 - Qwen3 VoiceDesign input/output format was confirmed by live WAV synthesis.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
-- Pipecat OpenAISTTService is utterance-based; Whistle stream STT is optional future.
+- Pipecat OpenAISTTService is utterance-based; [Whistle streaming STT](docs/proposals/whistle-stt.md) is a future option.
 - No ElevenLabs configured; LiteLLM may use configured cloud fallbacks (not automatically zero-cost).
 - Hub multipart transcription source patch is separate, not applied to running hub.
 - Owner stopped former 7860 (LeapTalk) and 7861 (ROCm Voice Agent) services; neither has been repurposed.
@@ -385,11 +396,22 @@ The Pipecat runner's `GET /status` response and Docker health check retain their
 
 Set `PIPECAT_READINESS_LLM_URLS` to a JSON array of up to four unique literal loopback HTTP API roots with explicit ports, for example `["http://127.0.0.1:19001/v1"]`. The path can be empty, `/` or `/v1`. Missing or invalid configuration returns HTTP 503 `unknown` and opens no connection. Only the configured endpoints receive a `GET` to their `/models` route, with no proxy, redirects, cookies, credentials or model requests.
 
-| Observation | HTTP | Status |
-| --- | --- | --- |
-| A configured target refuses, times out or returns invalid metadata | 503 | `unavailable` |
-| Every configured target returns valid metadata | 503 | `unknown` / `effective_route_unverified` |
-| A previous observation expired and another request is refreshing it | 503 | `stale` / `refresh_in_progress` |
+### Interpreting operator checks
+
+| Observation | What to do |
+| --- | --- |
+| `GET /status` responds | Check WebRTC transport support. On Ubuntu-Max the Compose health check also requires both speech services to answer their metadata requests. |
+| `GET /v1/voice/pipelines` returns 200 | Match `active` to the pipeline `id`. Compare all three aliases with the intended profile. A 503 means configuration or aliases are unavailable. The Ming owner profile omits this route. |
+| `GET /readiness` returns 503 `unknown` with `missing_targets` or `invalid_targets` | Check the configured metadata roots. No probe ran. |
+| 503 `unavailable` / `backend_unavailable` | Check the affected dependency labels for refused connections, timeouts or invalid metadata. |
+| 503 `stale` / `refresh_in_progress` | Wait for the in-flight refresh. Old observations are deliberately omitted. |
+| 503 `unknown` / `effective_route_unverified` | Metadata succeeded. Check the gateway route and cost decision in [#55](https://github.com/matthewhand/pipecat-lan-private/issues/55) before inference. Physical playback and reconnect require [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53). |
+
+The [catalog fixtures](tests/test_voice_pipelines.py) and [readiness fixtures](tests/test_readiness.py)
+exercise these results offline. The [configuration review](docs/receipts/flash-lite-route-review.json)
+found `flash-lite` mapped to Gemini 3.5 Flash Lite and no explicit alias, group or
+wildcard fallback in the reviewed configuration. Runtime selection and billing
+remain unverified. The owner decision is pending.
 
 Individual dependencies can be reported `available` after valid metadata. A mixed pool is `unavailable` because its effective routing and fallback policy cannot be inferred from this list. Recovery refreshes individual observations from new metadata. Even an all-available list cannot verify which backend the selected LiteLLM group will use, so this endpoint does not return a route-ready result.
 

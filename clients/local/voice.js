@@ -4,11 +4,17 @@ const connectButton = document.querySelector("#connect");
 const playButton = document.querySelector("#play");
 const statusText = document.querySelector("#status");
 const reply = document.querySelector("#reply");
+const recordLabel = document.querySelector("#record-option");
+const recordOption = document.querySelector("#record-transcript");
+const turnNotice = document.querySelector("#turn-notice");
+const playbackNotice = document.querySelector("#playback-notice");
 let current = null;
 
 function stop(session, message) {
   if (session !== current || !session) return;
   current = null;
+  turnNotice.textContent = "";
+  playbackNotice.textContent = "";
   recordOption.disabled = false;
   recordOption.checked = false;
   session.controller.abort();
@@ -47,21 +53,36 @@ function waitForIce(peer, signal) {
   });
 }
 
-async function playReply(session) {
+async function playReply(session, manual = false) {
+  // A replacement track can arrive while the previous play() is pending.
+  const attempt = ++session.playbackAttempt;
   try {
     await reply.play();
-    if (current === session) playButton.hidden = true;
   } catch {
-    if (current === session) playButton.hidden = false;
+    if (current !== session || attempt !== session.playbackAttempt) return;
+    playButton.hidden = false;
+    playbackNotice.textContent = manual
+      ? "Audio is still blocked. Check browser playback settings and try again."
+      : "Playback is blocked. Select Play reply audio to hear the assistant.";
+    return;
   }
+  if (current !== session || attempt !== session.playbackAttempt) return;
+  if (document.activeElement === playButton) connectButton.focus();
+  playButton.hidden = true;
+  playbackNotice.textContent = "";
 }
 
 async function connect() {
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    recordOption.checked = false;
     statusText.textContent = "Voice requires WebRTC and microphone access. Open this page on localhost or HTTPS.";
     return;
   }
-  const session = {controller: new AbortController(), ready: false};
+  // Freeze consent before the permission dialog or a late configuration response.
+  const session = {
+    controller: new AbortController(), ready: false, playbackAttempt: 0,
+    record: !recordLabel.hidden && recordOption.checked,
+  };
   recordOption.disabled = true;
   const signal = session.controller.signal;
   current = session;
@@ -117,6 +138,10 @@ async function connect() {
       } else if ((message.type === "error" && message.data?.fatal) ||
                  (message.type === "error-response" && message.id === requestId)) {
         stop(session, "The assistant could not continue. Connect to try again.");
+      } else if (message.type === "error" && message.data?.fatal === false) {
+        turnNotice.textContent = "The assistant could not complete that turn. Wait a moment and try again.";
+      } else if (message.type === "bot-started-speaking") {
+        turnNotice.textContent = "";
       }
     };
     statusText.textContent = "Connecting…";
@@ -129,7 +154,7 @@ async function connect() {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         sdp: peer.localDescription.sdp, type: "offer",
-        request_data: recordOption.checked ? {record_transcript: true} : undefined,
+        request_data: session.record ? {record_transcript: true} : undefined,
       }),
     });
     if (!response.ok) {
@@ -151,15 +176,26 @@ async function connect() {
   }
 }
 
-const recordOption = document.querySelector("#record-transcript");
-fetch(new URL("recordings-config", window.location.href), {cache: "no-store"})
-  .then((response) => response.ok ? response.json() : {})
-  .then((config) => { document.querySelector("#record-option").hidden = config.enabled !== true; })
-  .catch(() => {});
+recordOption.checked = false;
+fetch(new URL("recordings-config", window.location.href), {
+  cache: "no-store", mode: "same-origin", redirect: "error",
+})
+  .then(response => response.ok ? response.json() : {})
+  .then(config => {
+    recordOption.checked = false;
+    recordLabel.hidden = config.enabled !== true;
+  })
+  .catch(() => { recordLabel.hidden = true; });
 
 connectButton.addEventListener("click", () => {
   if (current) stop(current, "Disconnected");
   else void connect();
 });
-playButton.addEventListener("click", () => { if (current) void playReply(current); });
-window.addEventListener("pagehide", () => stop(current, "Disconnected"));
+playButton.addEventListener("click", () => { if (current) void playReply(current, true); });
+window.addEventListener("pagehide", () => {
+  recordOption.checked = false;
+  stop(current, "Disconnected");
+});
+window.addEventListener("pageshow", () => {
+  if (!current) recordOption.checked = false;
+});
