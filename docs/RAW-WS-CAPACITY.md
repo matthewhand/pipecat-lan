@@ -20,28 +20,27 @@ What the service enforces today, per raw-WS session:
 | Image payload (`image` message) | 700 KiB decoded | `vision_tool.py`: `MAX_IMAGE_BYTES = 700 * 1024` |
 | Admission lease TTL | 300 s by default, `PIPECAT_ADMISSION_TTL_S` | `client_admission.py`: `_default_ttl()` falls back to 300.0 |
 | Ping interval advertised to clients | 10 s at the default TTL (`min(10.0, ttl / 3)`) | `client_admission.py`: `ping_interval_s`; sent in the `ready` reply by `raw_ws_control.py` |
-| Concurrent raw-WS sessions | 1 admitted client per runner process | `lan_transport.py`: module-level `CLIENT_ADMISSION = ClientAdmission()`; a second `hello` gets `busy` |
+| Cooperative admission | 1 active lease per runner process | `lan_transport.py`: module-level `CLIENT_ADMISSION = ClientAdmission()`; a competing connection gets `busy` while the lease is live |
 
 Behaviour notes matching that table:
 
-- **Handshake.** A client identifies itself with a `hello` message; `client_admission.py`
-  admits the first client and returns `busy` (with the active client's identity) to any
-  different client. Re-`hello` from the admitted client is idempotent. Admission is a
-  cooperative handshake for cooperating clients, not authentication; the optional
-  header-authentication profile in [docs/RAW-WS-AUTH.md](RAW-WS-AUTH.md) is default off
-  and is not enabled by any Compose profile.
-- **Concurrent session.** The single-admission gate above is the whole concurrent-session
-  policy today: one active raw-WS client per process, everyone else retries later. It
-  does not apply to WebRTC sessions.
-- **Idle cleanup.** Only the admitted client's lease expires: `admit`/`touch` compare
-  `PIPECAT_ADMISSION_TTL_S` (default 300 s) against the last seen time, renewed by JSON
-  `ping` messages (not by WebSocket protocol pings). Expiry is lazy — it is noticed on
-  the next admission attempt, not reaped by a background timer. Separately, Uvicorn's
-  WebSocket protocol ping (20 s, close after 20 s without pong) cancels half-open
-  connections server-side.
-- Oversized audio messages are dropped by the serializer (with byte-phase kept); oversized
-  or malformed text messages are dropped without a reply. There is no per-client rate
-  limit beyond these size caps and the single-admission gate.
+- **Handshake.** The first `hello` claims a lease. While it is live, a competing
+  connection receives `busy` even if it uses the same client name. A repeated
+  `hello` renews the lease only for its current client and generation. The
+  handshake does not authenticate a client. All Compose profiles leave the
+  optional [header authentication](RAW-WS-AUTH.md) disabled.
+- **Concurrent sessions.** One matching client and generation can renew the lease.
+  The lease does not limit open WebSocket connections or gate audio. WebRTC
+  sessions are separate. Admission alone cannot bound connection count.
+- **Idle cleanup.** A JSON `ping` renews only the current unexpired lease.
+  A client without a lease can receive `pong` without gaining admission.
+  After expiry, `touch` rejects renewal and the next `hello` can claim the
+  slot with a new generation.
+  There is no periodic lease reaper. WebSocket ping and pong frames are
+  transport checks and do not renew this application lease.
+- The serializer drops oversized audio messages while preserving byte phase.
+  It drops oversized or malformed text without a reply. There is no per-client
+  message rate limit or open-connection cap.
 
 ## Future ingress duties (not enforced today)
 
@@ -49,9 +48,10 @@ A future ingress in front of `/ws-client` must decide, and this table cannot set
 
 | Duty | Question it must answer |
 | --- | --- |
+| Handshake bursts | Decide how many connection attempts and initial `hello` messages to accept per source and in total during a time window. Define a retry policy before enabling ingress. The lease does not enforce a burst limit. |
 | Rate limit | Per-client / per-source message and connection rates, and the response to abuse (close, slow down, reject). Today only message-size caps exist; a fast sender inside the caps is unthrottled. |
-| Concurrent session cap | Whether one admitted client per process remains the policy behind an ingress, or a bounded pool with explicit queueing/`busy` semantics. |
-| Idle cleanup | Whether idle sessions are proactively reaped at the ingress (in addition to the lazy 300 s lease expiry and protocol-ping timeout above), and what idle means for a client that only sends protocol pings. |
+| Concurrent session cap | Set a ceiling for open connections, including clients that have yet to send `hello`. Decide separately how to queue or reject clients when a lease is busy. |
+| Idle cleanup | Whether idle sessions are proactively reaped at the ingress (in addition to lazy lease expiry), and what idle means for a client that only sends protocol pings. |
 | Handshake authentication | Whether the #58 header profile is activated behind a TLS-terminating owner ingress; the handshake alone (`hello`/`ready`) must never be treated as authentication. |
 
 ## Offline verification

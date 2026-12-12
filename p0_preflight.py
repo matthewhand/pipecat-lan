@@ -49,6 +49,61 @@ def fetch_json(url: str):
         return json.load(res)
 
 
+def _route_name(value):
+    require(isinstance(value, str), "invalid LiteLLM group name")
+    return model_slug(value)
+
+
+def _fallback_edges(config, router):
+    """Union possible destinations. Static configuration cannot predict precedence."""
+    edges = {}
+    settings = config.get("litellm_settings")
+    for section in (router, {} if settings is None else settings):
+        require(isinstance(section, dict), "invalid LiteLLM routing settings")
+        for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks", "default_fallbacks"):
+            entries = section.get(field)
+            if entries is None:
+                continue
+            require(isinstance(entries, list), "invalid LiteLLM fallback list")
+            if field == "default_fallbacks":
+                entries = [{"*": entries}]
+            for entry in entries:
+                require(isinstance(entry, dict) and entry, "invalid LiteLLM fallback entry")
+                for source, targets in entry.items():
+                    source = "*" if source == "*" else _route_name(source)
+                    require(isinstance(targets, list), "invalid LiteLLM fallback targets")
+                    edges.setdefault(source, []).extend(_route_name(target) for target in targets)
+    return edges
+
+
+def _route_groups(role, aliases, edges):
+    """Trace both alias and group edges. Preserve missing static members as zero."""
+    pending = [_route_name(role)]
+    scheduled = set(pending)
+    reachable = []
+    fallback_exists = False
+    while pending:
+        name = pending.pop(0)
+        chain = [name]
+        while name in aliases:
+            require(len(chain) <= 16, "LiteLLM alias depth exceeded")
+            name = _route_name(aliases[name])
+            require(name not in chain, "cyclic LiteLLM model alias")
+            chain.append(name)
+        if not reachable:
+            chain.append("*")
+        if name not in reachable:
+            reachable.append(name)
+        for source in chain:
+            for target in edges.get(source, []):
+                fallback_exists = True
+                if target not in scheduled:
+                    require(len(scheduled) < 32, "unbounded LiteLLM fallback graph")
+                    scheduled.add(target)
+                    pending.append(target)
+    return reachable, fallback_exists
+
+
 def inspect_route(config, role: str):
     """Return static group/fallback metadata, without pinning a provider."""
     groups = {}
@@ -59,32 +114,13 @@ def inspect_route(config, role: str):
         if isinstance(name, str):
             groups.setdefault(name, []).append(entry)
     router = config.get("router_settings", {})
-    aliases = router.get("model_group_alias") or {}
+    require(isinstance(router, dict), "invalid LiteLLM router settings")
+    aliases = router.get("model_group_alias")
+    if aliases is None:
+        aliases = {}
     require(isinstance(aliases, dict), "invalid LiteLLM alias table")
-    resolved = role
-    visited = set()
-    for _ in range(16):
-        if resolved not in aliases:
-            break
-        require(resolved not in visited, "cyclic LiteLLM model alias")
-        visited.add(resolved)
-        resolved = model_slug(str(aliases[resolved]))
-    else:
-        raise RuntimeError("LiteLLM alias depth exceeded")
-    fallback_map = {}
-    for entry in router.get("fallbacks", []) or []:
-        if isinstance(entry, dict):
-            for source, targets in entry.items():
-                fallback_map[source] = list(targets) if isinstance(targets, list) else []
-    reachable = []
-    pending = [resolved]
-    while pending:
-        group = pending.pop(0)
-        if group in reachable:
-            continue
-        require(len(reachable) <= 32, "unbounded LiteLLM fallback graph")
-        reachable.append(group)
-        pending.extend(str(x) for x in fallback_map.get(group, []))
+    reachable, fallback_exists = _route_groups(role, aliases, _fallback_edges(config, router))
+    resolved = reachable[0]
     configured_tpms = []
     explicit_unlimited_tpm = False
     for group in reachable:
@@ -103,7 +139,7 @@ def inspect_route(config, role: str):
         "groups": reachable,
         "member_counts": {g: len(groups.get(g, [])) for g in reachable},
         "config_found": bool(groups.get(resolved, [])),
-        "fallback_exists": len(reachable) > 1,
+        "fallback_exists": fallback_exists,
         "router_retries": retries if type(retries) is int and retries >= 0 else None,
         "min_explicit_tpm": min(configured_tpms) if configured_tpms else None,
         "explicit_unlimited_tpm": explicit_unlimited_tpm,
@@ -116,6 +152,8 @@ def inspect_route(config, role: str):
 def route_warnings(detail: dict, *, context_limit: int) -> list[str]:
     """Report gateway retry/fallback and explicit TPM headroom without inference."""
     warnings = []
+    if any(count == 0 for count in detail.get("member_counts", {}).values()):
+        warnings.append("ROUTE_INCOMPLETE: a possible group has no static members. Verify runtime routing.")
     retries = detail.get("router_retries")
     if retries is not None:
         warnings.append(

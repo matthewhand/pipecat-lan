@@ -103,10 +103,17 @@ session sends the buffered audio to the hub for transcription when it ends.
 The choice resets on disconnect or failure. Hub submission is best effort and
 the page does not display a transcript.
 
+Leave the setting unset until the receiver and its retention policy are verified.
+The receiver must accept a multipart `POST /api/recordings` with `file` (a mono
+16 kHz PCM16 WAV), `source=pipecat` and `mode=transcribe-speakers`. HTTP 202
+acknowledges the job. It does not confirm transcription or deletion. A working
+speech endpoint alone gives no assurance that this receiver is installed.
+The [handoff tests](tests/test_recording_job.py) use a simulated receiver.
+
 ### Operator diagnostics
 
 - `.venv/bin/python doctor.py` performs credential-free metadata GETs for the gateway, STT and TTS endpoints and an auxiliary ASR hub (`ASR_HUB_BASE_URL`, default port 18080). An unavailable auxiliary hub also gives a nonzero exit.
-- `.venv/bin/python p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. Its metadata checks can run without a gateway credential. Speech, route billing and microphone acceptance require separate evidence.
+- `.venv/bin/python p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. The offline route review follows aliases and combines explicit, wildcard, default, context-window and content-policy fallbacks. It lists possible destinations. A zero member count means the static file lacks a definition. Runtime database overrides, provider selection, billing and microphone acceptance require separate evidence.
 
 ## P0.5 voice safety (source-only)
 
@@ -198,7 +205,7 @@ Qwen3 VoiceDesign model, hub URL and instructions.
 - WAV hub adapter deliberately rejects non-WAV and oversized responses.
 - Pipecat OpenAISTTService is utterance-based; [Whistle streaming STT](docs/proposals/whistle-stt.md) is a future option.
 - No ElevenLabs configured; LiteLLM may use configured cloud fallbacks (not automatically zero-cost).
-- Hub multipart transcription source patch is separate, not applied to running hub.
+- Multipart transcription via `/v1/audio/transcriptions` is separate from recording submission. Verify support against the installed Hub revision.
 - Owner stopped former 7860 (LeapTalk) and 7861 (ROCm Voice Agent) services; neither has been repurposed.
 - Primary audio.cpp-hub :18080 now hosts Nemotron 3.5 ASR Q8, instance name nemotron-asr.
 - The `tiny` canary uses standalone Faster-Whisper on port 9002; the Ubuntu-Max source profile uses Nemotron ASR on port 18083.
@@ -401,6 +408,12 @@ The Pipecat runner's `GET /status` response and Docker health check retain their
 Set `PIPECAT_READINESS_LLM_URLS` to a JSON array of up to four unique literal loopback HTTP API roots with explicit ports, for example `["http://127.0.0.1:19001/v1"]`. The path can be empty, `/` or `/v1`. Missing or invalid configuration returns HTTP 503 `unknown` and opens no connection. Only the configured endpoints receive a `GET` to their `/models` route, with no proxy, redirects, cookies, credentials or model requests.
 
 ### Interpreting operator checks
+
+First match the running image to its source revision. An older image can
+answer `/status` while returning 404 for a newer route. Compare the deployed
+speech targets with the [health check fixtures](tests/test_deploy_config.py)
+before restarting anything. See the [rollback checklist](docs/UBUNTU-MAX-ROLLBACK.md)
+for the boundary between this runner and its shared backends.
 
 | Observation | What to do |
 | --- | --- |

@@ -12,6 +12,14 @@ from voice_pipelines import install_voice_pipelines
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def standard_voice_profile(monkeypatch):
+    # The operator's optional launch profiles can hide discovery or require
+    # different aliases. Each case opts in to the profile it exercises.
+    for key in ("PIPECAT_MING_LIVE", "MING_PHRASE_STREAMING", "LITELLM_FAIL_FAST", "LLM_DIRECT_LOCAL"):
+        monkeypatch.delenv(key, raising=False)
+
+
 def test_catalog_lists_the_server_pipeline_without_returning_credentials(monkeypatch):
     for key, value in {
         "STT_MODEL": "chosen-asr",
@@ -54,7 +62,8 @@ def test_catalog_does_not_advertise_an_unusable_profile(monkeypatch, case):
     assert "pipelines" not in response.json()
 
 
-def test_catalog_defaults_match_the_documented_offline_profile(monkeypatch):
+@pytest.fixture
+def default_catalog_aliases(monkeypatch):
     # README and docs/LOCAL-MODEL-PROFILE.md document this exact trio; the
     # catalog must publish source defaults without any override fixture.
     for key in ("STT_MODEL", "LITELLM_MODEL", "TTS_MODEL"):
@@ -68,8 +77,13 @@ def test_catalog_defaults_match_the_documented_offline_profile(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["active"] == "default"
-    active = next(p for p in body["pipelines"] if p["id"] == body["active"])
-    assert (active["stt"], active["llm"], active["tts"]) == ("nemotron-asr", "flash-lite", "qwen3-vd")
+    active = [p for p in body["pipelines"] if p["id"] == body["active"]]
+    assert len(active) == 1
+    return tuple(active[0][field] for field in ("stt", "llm", "tts"))
+
+
+def test_catalog_defaults_match_the_documented_offline_profile(default_catalog_aliases):
+    assert default_catalog_aliases == ("nemotron-asr", "flash-lite", "qwen3-vd")
 
 
 def test_catalog_override_publishes_aliases_the_offline_fixtures_declare(monkeypatch):
@@ -92,18 +106,12 @@ def test_catalog_override_publishes_aliases_the_offline_fixtures_declare(monkeyp
     assert (active["stt"], active["llm"], active["tts"]) == ("ubuntu-max-asr", "ubuntu-max-chat", "ubuntu-max-speech")
 
 
-@pytest.mark.parametrize("compose_file", ["compose.ubuntu-max.yaml"])
-def test_documented_compose_profile_matches_the_default_catalog(compose_file):
-    # Offline Compose fixtures must keep agreeing with the documented example
-    # aliases published by the catalog defaults (README, LOCAL-MODEL-PROFILE).
-    # Compose merge tags (!reset/!override) are not YAML SafeLoader tags; drop them.
-    text = re.sub(r"!(?:reset|override)\s+", "", (ROOT / compose_file).read_text())
-    env = yaml.safe_load(text)["services"]["pipecat"]["environment"]
-    llm = env["LITELLM_MODEL"]
-    assert llm == "${PIPECAT_LLM_MODEL:-flash-lite}", "unexpected LLM override form"
-    published = {
-        "stt": env["STT_MODEL"],
-        "llm": "flash-lite",
-        "tts": env["TTS_MODEL"],
-    }
-    assert published == {"stt": "nemotron-asr", "llm": "flash-lite", "tts": "qwen3-vd"}
+def test_documented_compose_profile_matches_the_default_catalog(default_catalog_aliases):
+    # Read the declared profile without substituting defaults for missing keys.
+    text = (ROOT / "compose.ubuntu-max.yaml").read_text(encoding="utf-8")
+    profile = yaml.safe_load(re.sub(r"!(?:reset|override)\s+", "", text))
+    env = profile["services"]["pipecat"]["environment"]
+    match = re.fullmatch(r"\$\{PIPECAT_LLM_MODEL:-([^}]+)\}", env["LITELLM_MODEL"])
+    assert match, "expected the documented LLM override and default"
+    aliases = (env["STT_MODEL"], match.group(1), env["TTS_MODEL"])
+    assert aliases == default_catalog_aliases

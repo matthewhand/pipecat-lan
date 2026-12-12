@@ -100,6 +100,63 @@ def test_fallback_loop_is_bounded_without_infinite_iteration():
     assert result["groups"] == ["tiny", "tiny-fallback"]
 
 
+def test_static_route_accounts_for_aliases_and_all_fallback_classes():
+    config = synthetic_config(["local/first"], ["remote/second"])
+    router = config["router_settings"]
+    router["model_group_alias"].update({"second": "tiny-fallback", "backup": "last"})
+    router["fallbacks"] = [
+        {"conversational": ["second"]}, {"tiny": ["extra"]}, {"tiny": ["other"]},
+        {"*": ["wild"]}, {"second": ["backup"]}, {"last": ["conversational"]},
+    ]
+    router["context_window_fallbacks"] = [{"tiny-fallback": ["long"]}]
+    router["content_policy_fallbacks"] = [{"last": ["policy"]}]
+    router["default_fallbacks"] = ["default-group"]
+    config["model_list"].append({"model_name": "last", "litellm_params": {"tpm": 42}})
+    detail = inspect_route(config, "conversational")
+    assert detail["resolved"] == "tiny"
+    assert len(detail["groups"]) == 9
+    assert set(detail["groups"]) == {
+        "tiny", "tiny-fallback", "extra", "other", "wild", "last", "long", "policy", "default-group",
+    }
+    assert detail["min_explicit_tpm"] == 42
+    assert detail["member_counts"]["long"] == 0
+    assert any("ROUTE_INCOMPLETE" in w for w in route_warnings(detail, context_limit=512))
+
+
+def test_other_settings_can_add_conditional_and_default_fallbacks():
+    config = synthetic_config([], [])
+    config["litellm_settings"] = {
+        "default_fallbacks": ["extra"],
+        "content_policy_fallbacks": [{"extra": ["policy"]}],
+    }
+    result = inspect_route(config, "tiny")
+    assert result["groups"] == ["tiny", "tiny-fallback", "extra", "policy"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("fallbacks", [{"tiny": "private-input"}]),
+    ("context_window_fallbacks", {"tiny": ["private-input"]}),
+    ("content_policy_fallbacks", [{"tiny": [{"model": "private-input"}]}]),
+    ("default_fallbacks", "private-input"),
+])
+def test_unsupported_fallback_shapes_stop_without_echoing_values(field, value):
+    config = synthetic_config([], [])
+    config["router_settings"][field] = value
+    with pytest.raises((RuntimeError, ValueError)) as exc:
+        inspect_route(config, "tiny")
+    assert "private-input" not in str(exc.value)
+
+
+def test_downstream_alias_loop_and_oversize_graph_are_rejected():
+    config = synthetic_config([], [])
+    config["router_settings"]["model_group_alias"] = {"tiny-fallback": "other", "other": "tiny-fallback"}
+    with pytest.raises(RuntimeError):
+        inspect_route(config, "tiny")
+    config["router_settings"] = {"fallbacks": [{"tiny": [f"group-{n}" for n in range(32)]}]}
+    with pytest.raises(RuntimeError):
+        inspect_route(config, "tiny")
+
+
 @pytest.fixture
 def run_cli(tmp_path, monkeypatch):
     # Execute the real entry point with a sibling .env and an in-memory HTTP opener.
