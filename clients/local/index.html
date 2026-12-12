@@ -20,6 +20,7 @@
     <div class="session">
       <p id="status" role="status" aria-live="polite" data-state="idle">Disconnected</p>
       <p id="turn-notice" role="status"></p>
+      <button id="connect" type="button" aria-describedby="status">Connect</button>
       <label id="record-option" hidden>
         <input id="record-transcript" type="checkbox" autocomplete="off"
                aria-labelledby="record-name" aria-describedby="record-details">
@@ -28,7 +29,6 @@
           <small id="record-details">Up to 10 minutes of audio will be sent to the transcription hub when this session ends.</small>
         </span>
       </label>
-      <button id="connect" type="button" aria-describedby="status">Connect</button>
       <audio id="reply" autoplay></audio>
       <p id="playback-notice" role="status"></p>
       <button id="play" type="button" aria-describedby="playback-notice" hidden>Play reply audio</button>

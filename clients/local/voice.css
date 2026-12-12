@@ -53,13 +53,12 @@ h1 {
 }
 
 .intro { max-width: 33ch; margin-inline: auto; color: var(--muted); }
-.wave, #turn-notice:empty, #playback-notice:empty { display: none; }
+.wave { display: none; }
 
 .session {
   display: flex;
   flex-direction: column;
   align-items: center;
-  reading-flow: flex-visual;
 }
 
 button, input { font: inherit; cursor: pointer; }
@@ -105,8 +104,9 @@ button:focus-visible, input:focus-visible {
 #status[data-state="ready"]::before { background: #12825b; box-shadow: 0 0 0 4px #28b88525; }
 #status[data-state="error"]::before { background: #c34528; }
 
+/* Leave empty live regions in the accessibility tree before the first message. */
+#turn-notice:not(:empty), #playback-notice:not(:empty) { margin-top: .8rem; }
 #turn-notice, #playback-notice {
-  margin-top: .8rem;
   color: var(--warning);
   max-width: 40ch;
   overflow-wrap: anywhere;

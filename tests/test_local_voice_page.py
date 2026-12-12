@@ -95,6 +95,8 @@ def test_local_page_shares_one_set_of_voice_controls():
     page.feed((ROOT / "clients/local/index.html").read_text(encoding="utf-8"))
     controls = page.by_id
     assert set(page.assets) == {"data:,", "voice.css", "voice.js"}
+    actions = [key for key in controls if key in {"connect", "record-transcript", "play"}]
+    assert actions == ["connect", "record-transcript", "play"]
     assert controls["status"]["data-state"] == "idle"
     for name in ("status", "turn-notice", "playback-notice"):
         assert controls[name]["role"] == "status"
