@@ -166,6 +166,11 @@ class HubWavTTSService(TTSService):
                             yield ErrorFrame(error="Local hub TTS returned oversized WAV")
                             return
                         raw = await read_bounded_audio(response.content)
+                    # A buffered read may return a final WAV after swallowing cancellation.
+                    # Keep the cancelled worker from reopening its playback context.
+                    task = asyncio.current_task()
+                    if task is not None and task.cancelling():
+                        raise asyncio.CancelledError
                     part = wav_to_pcm(raw, self.output_sample_rate)
                     if not part:
                         raise ValueError("TTS returned no output samples")

@@ -208,14 +208,20 @@ def test_truncated_wav_is_an_explicit_error(monkeypatch, data):
     assert not svc.audio_context_available("fictional-turn")
 
 
-def test_cancel_during_buffered_synthesis_does_not_create_late_audio(monkeypatch):
+@pytest.mark.parametrize("late_body", [False, True], ids=["cooperative", "late-wav"])
+def test_cancel_during_buffered_synthesis_does_not_create_late_audio(monkeypatch, late_body):
     async def scenario():
         entered = asyncio.Event()
         class WaitingContent:
             async def iter_chunked(self, size):
                 entered.set()
-                await asyncio.Event().wait()
-                yield b"unreachable"
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    if not late_body:
+                        raise
+                    # A provider can finish a buffered read as the caller hangs up.
+                    yield wav_fixture()
         response = FakeResponse(b"")
         response.content = WaitingContent()
         monkeypatch.setattr(hub_tts.aiohttp, "ClientSession",
