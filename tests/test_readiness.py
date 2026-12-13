@@ -534,3 +534,54 @@ def test_target_loader_returns_normalized_root():
     assert readiness._load_urls_from_raw(
         '["http://127.0.0.1:19001/", "http://[::1]:19002/v1"]'
     ) == (["http://127.0.0.1:19001", "http://[::1]:19002/v1"], "ok")
+
+
+@pytest.mark.parametrize("mode,code,reason", [
+    ("direct", 200, "direct_model_listed"),
+    ("wrong-model", 503, "backend_unavailable"),
+    ("duplicate", 503, "backend_unavailable"),
+    ("gateway", 503, "effective_route_unverified"),
+    ("other-root", 503, "effective_route_unverified"),
+    ("other-pin", 503, "effective_route_unverified"),
+    ("invalid-profile", 503, "effective_route_unverified"),
+    ("multiple", 503, "effective_route_unverified"),
+    ("unpinned", 503, "effective_route_unverified"),
+])
+def test_explicit_direct_model_metadata(monkeypatch, mode, code, reason):
+    root = "http://127.0.0.1:19001/v1"
+    other = "http://127.0.0.1:19002/v1"
+    monkeypatch.setattr(os, "environ", {
+        "LLM_DIRECT_LOCAL": "0" if mode == "gateway" else "1",
+        "LITELLM_API_KEY": "test-only",
+        "LITELLM_BASE_URL": other if mode == "other-root" else root,
+        "LITELLM_MODEL": "local-model",
+        "TTS_INSTRUCTIONS": "" if mode == "invalid-profile" else "Clear voice",
+    })
+    if mode != "unpinned":
+        monkeypatch.setenv("PIPECAT_READINESS_DIRECT_MODEL",
+                           "other" if mode == "other-pin" else "local-model")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        model = "not-selected" if mode == "wrong-model" else "local-model"
+        return httpx.Response(200, json={"data": [{"id": model}] * (2 if mode == "duplicate" else 1)})
+
+    def factory():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False)
+
+    app = make_app()
+    targets = [root, other] if mode == "multiple" else [root]
+    readiness.install_readiness(app, client_factory=factory, env_snapshot=json.dumps(targets))
+    response = req(app)
+    assert response.status_code == code
+    assert response.json()["reason"] == reason
+    assert response.json()["scope"] == "llm_backend_metadata"
+    assert "local-model" not in response.text and "test-only" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert len(calls) == len(targets)
+    assert all(r.method == "GET" and "authorization" not in r.headers for r in calls)
+    if code == 200:
+        monkeypatch.setenv("LITELLM_MODEL", "different")
+        assert req(app).status_code == 503
+        assert len(calls) == 1

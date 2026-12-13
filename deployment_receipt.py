@@ -11,7 +11,7 @@ import re
 IDENTITY_FIELDS = ("source_commit", "image_id", "loaded_source_matches")
 ALIAS_ROLES = ("stt", "llm", "tts")
 READINESS_SCOPES = ("llm_backend_metadata",)
-READINESS_STATUSES = ("unknown", "unavailable", "stale")
+READINESS_STATUSES = ("unknown", "unavailable", "stale", "available")
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$")
 _UNSAFE_WORDS = ("key", "secret", "token", "password", "credential")
 
@@ -80,6 +80,13 @@ def readiness_state(liveness: bool | None, readiness: dict | None) -> dict:
     scope = scope if scope in READINESS_SCOPES else "llm_backend_metadata"
     status = readiness.get("status")
     status = status if status in READINESS_STATUSES else "unknown"
+    # A defaulted scope or an unrelated "available" observation is not a direct probe.
+    if status == "available" and (
+        readiness.get("scope") != "llm_backend_metadata"
+        or readiness.get("reason") != "direct_model_listed"
+        or readiness.get("dependencies") != [{"label": "llm_backend_0", "status": "available"}]
+    ):
+        status = "unknown"
     return {"liveness": live, "readiness": status, "scope": scope,
             "reason": _safe(readiness.get("reason")), "claims_speech_ready": False}
 
