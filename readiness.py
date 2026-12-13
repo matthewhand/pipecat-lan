@@ -100,7 +100,24 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError("invalid JSON constant")
 
 
-async def _check_one(client_factory, url: str) -> bool:
+def _direct_model(urls: list[str] | None) -> str | None:
+    """Require an explicit pin and the same direct endpoint as the voice client."""
+    pin = os.environ.get("PIPECAT_READINESS_DIRECT_MODEL")
+    if not pin or not urls or len(urls) != 1:
+        return None
+    from config import Settings
+
+    try:
+        cfg = Settings.from_env()
+    except ValueError:
+        return None
+    if (cfg.llm_direct_local and not cfg.litellm_fail_fast
+            and cfg.llm_url == urls[0] and cfg.llm_model == pin):
+        return pin
+    return None
+
+
+async def _check_one(client_factory, url: str, expected: str | None = None) -> bool:
     try:
         # Each target owns a fresh client. HTTP cookies are not scoped by
         # port, so reusing a client could forward state across loopback peers.
@@ -143,7 +160,8 @@ async def _check_one(client_factory, url: str) -> bool:
         model_id = model.get("id") if isinstance(model, dict) else None
         if not isinstance(model_id, str) or not model_id.strip():
             return False
-    return True
+    # A healthy API listing another model cannot satisfy the selected voice profile.
+    return expected is None or sum(model["id"] == expected for model in models) == 1
 
 
 def _result(status: str, reason: str, dependencies: list[dict[str, str]]) -> dict[str, Any]:
@@ -168,6 +186,7 @@ def install_readiness(app: FastAPI, *, client_factory=None, clock=None, env_snap
         env_snapshot = os.environ.get("PIPECAT_READINESS_LLM_URLS")
 
     urls, reason_config = _load_urls_from_raw(env_snapshot)
+    expected = _direct_model(urls)
     refresh_lock = asyncio.Lock()
     cached: dict[str, Any] | None = None
     observed_at = 0.0
@@ -176,13 +195,15 @@ def install_readiness(app: FastAPI, *, client_factory=None, clock=None, env_snap
         if urls is None:
             return _result("unknown", reason_config, [])
 
-        results = await asyncio.gather(*(_check_one(client_factory, url) for url in urls))
+        results = await asyncio.gather(*(_check_one(client_factory, url, expected) for url in urls))
         dependencies = [
             {"label": f"llm_backend_{index}", "status": "available" if ok else "unavailable"}
             for index, ok in enumerate(results)
         ]
         if not all(results):
             return _result("unavailable", "backend_unavailable", dependencies)
+        if expected:
+            return _result("available", "direct_model_listed", dependencies)
         return _result("unknown", "effective_route_unverified", dependencies)
 
     @app.get("/readiness")
@@ -200,4 +221,8 @@ def install_readiness(app: FastAPI, *, client_factory=None, clock=None, env_snap
                     cached = await _run_checks()
                     observed_at = clock()
                 data = cached
-        return JSONResponse(data, status_code=503, headers={"Cache-Control": "no-store"})
+        # Never reuse a positive result after the session configuration changes.
+        if data["status"] == "available" and _direct_model(urls) != expected:
+            data = _result("unknown", "effective_route_unverified", [])
+        code = 200 if data["status"] == "available" else 503
+        return JSONResponse(data, status_code=code, headers={"Cache-Control": "no-store"})

@@ -407,6 +407,20 @@ The Pipecat runner's `GET /status` response and Docker health check retain their
 
 Set `PIPECAT_READINESS_LLM_URLS` to a JSON array of up to four unique literal loopback HTTP API roots with explicit ports, for example `["http://127.0.0.1:19001/v1"]`. The path can be empty, `/` or `/v1`. Missing or invalid configuration returns HTTP 503 `unknown` and opens no connection. Only the configured endpoints receive a `GET` to their `/models` route, with no proxy, redirects, cookies, credentials or model requests.
 
+### Checking a direct model
+
+For an independently verified direct server, set `LLM_DIRECT_LOCAL=1`, supply
+one `PIPECAT_READINESS_LLM_URLS` root matching the voice client's
+`LITELLM_BASE_URL` including `/v1`, and set `PIPECAT_READINESS_DIRECT_MODEL`
+to the same ID as `LITELLM_MODEL`. Use a clean environment without gateway
+credentials. Leave the pin unset for gateways. Loopback alone cannot identify
+the process serving a port or determine its cost.
+
+HTTP 200 `available` / `direct_model_listed` covers model metadata only.
+A missing or duplicate selected ID fails the probe. The result cannot establish
+inference, billing, speech quality or physical device acceptance. Existing
+profiles without the explicit pin retain the previous 503 behaviour.
+
 ### Interpreting operator checks
 
 First match the running image to its source revision. An older image can
@@ -419,8 +433,9 @@ for the boundary between this runner and its shared backends.
 | --- | --- |
 | `GET /status` responds | Check WebRTC transport support. On Ubuntu-Max the Compose health check also requires both speech services to answer their metadata requests. |
 | `GET /v1/voice/pipelines` returns 200 | Match `active` to the pipeline `id`. Compare all three aliases with the intended profile. A 503 means configuration or aliases are unavailable. The Ming owner profile omits this route. |
+| `GET /readiness` returns 200 `available` / `direct_model_listed` | The direct endpoint listed the pinned model. Check the voice turn and cost separately. |
 | `GET /readiness` returns 503 `unknown` with `missing_targets` or `invalid_targets` | Check the configured metadata roots. No probe ran. |
-| 503 `unavailable` / `backend_unavailable` | Check the affected dependency labels for refused connections, timeouts or invalid metadata. |
+| 503 `unavailable` / `backend_unavailable` | Check the affected dependency labels for refused connections, timeouts, invalid metadata or a missing or duplicate pinned model. |
 | 503 `stale` / `refresh_in_progress` | Wait for the in-flight refresh. Old observations are deliberately omitted. |
 | 503 `unknown` / `effective_route_unverified` | Metadata succeeded. Check the gateway route and cost decision in [#55](https://github.com/matthewhand/pipecat-lan-private/issues/55) before inference. Physical playback and reconnect require [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53). |
 
@@ -430,7 +445,7 @@ found `flash-lite` mapped to Gemini 3.5 Flash Lite and no explicit alias, group 
 wildcard fallback in the reviewed configuration. Runtime selection and billing
 remain unverified. The owner decision is pending.
 
-Individual dependencies can be reported `available` after valid metadata. A mixed pool is `unavailable` because its effective routing and fallback policy cannot be inferred from this list. Recovery refreshes individual observations from new metadata. Even an all-available list cannot verify which backend the selected LiteLLM group will use, so this endpoint does not return a route-ready result.
+For unpinned profiles and gateway pools, individual dependencies can be reported `available` after valid metadata. A mixed pool is `unavailable` because its effective routing and fallback policy cannot be inferred from this list. Recovery refreshes individual observations from new metadata. Even an all-available list cannot verify which backend the selected LiteLLM group will use, so these profiles continue to return 503.
 
 Each target has an isolated client, a two-second whole-probe deadline and a 64 KiB identity-encoded response limit. A process-local five-second cache and a single refresh allow concurrent polls without a request storm. A cold poll waits for that bounded batch. During a refresh of expired data, concurrent polls receive `stale` with no old dependency claims. Responses are marked `Cache-Control: no-store`.
 

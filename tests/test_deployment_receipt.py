@@ -84,6 +84,19 @@ def test_liveness_and_readiness_never_claim_speech_ready(status):
     assert missing["claims_speech_ready"] is False
 
 
+def test_direct_model_receipt_requires_complete_metadata_evidence():
+    observed = {
+        "scope": "llm_backend_metadata", "status": "available", "reason": "direct_model_listed",
+        "dependencies": [{"label": "llm_backend_0", "status": "available"}],
+    }
+    receipt = readiness_state(True, observed)
+    assert receipt["readiness"] == "available"
+    assert receipt["claims_speech_ready"] is False
+    for change in ({"scope": None}, {"scope": "speech"}, {"reason": "other"},
+                   {"dependencies": []}, {"dependencies": [{"status": "unavailable"}]}):
+        assert readiness_state(True, observed | change)["readiness"] == "unknown"
+
+
 def test_rendered_receipt_consolidates_states_without_secrets():
     identity = identity_state(EXPECTED_IDENTITY, {"source_commit": "abc1234"})
     aliases = alias_state(EXPECTED_ALIASES, EXPECTED_ALIASES)
