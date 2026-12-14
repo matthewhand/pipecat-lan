@@ -1,5 +1,8 @@
 # Pipecat LAN voice service
 
+[![CI](https://github.com/matthewhand/pipecat-lan-private/actions/workflows/ci.yml/badge.svg)](https://github.com/matthewhand/pipecat-lan-private/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Talk to a voice assistant from a browser over WebRTC or from a thin client over a raw PCM WebSocket. Pipecat connects speech recognition, a configurable LLM endpoint and speech synthesis. The local browser page serves its own interface and requests microphone access when you select **Connect**.
 
 The legacy Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan-private/issues/23) remains open. The earlier [Ming speech synthesis candidate](docs/MING_TTS_CANARY_20261130.md) has retained offline coverage.
@@ -162,8 +165,8 @@ curl -fsS http://127.0.0.1:19889/health # Qwen fallback through the shared relay
 curl -fsS http://127.0.0.1:19890/health # Qwen worker
 ```
 
-See `/home/matthewh/dev/litellm-local-restore-20261116/README.md` for Qwen
-worker recovery and the separate ZONOS3 profile. To restore Pipecat's
+See the operator's local LiteLLM restore notes (kept outside this
+repository) for Qwen worker recovery and the separate ZONOS3 profile. To restore Pipecat's
 previous `tiny` settings, run
 `/mnt/data/active-projects/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
 

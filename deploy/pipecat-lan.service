@@ -3,12 +3,14 @@ Description=Pipecat LAN voice prototype (unauthenticated)
 After=network-online.target
 Wants=network-online.target
 
+# Template: replace /opt/pipecat-lan with your checkout path (and .env
+# location) before installing this unit on a host.
 [Service]
 Type=simple
-WorkingDirectory=/mnt/data/active-projects/pipecat-lan-private
-EnvironmentFile=/mnt/data/active-projects/pipecat-lan-private/.env
+WorkingDirectory=/opt/pipecat-lan
+EnvironmentFile=/opt/pipecat-lan/.env
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/mnt/data/active-projects/pipecat-lan-private/.venv/bin/python /mnt/data/active-projects/pipecat-lan-private/bot.py -t webrtc --host 10.0.0.30 --port 8186
+ExecStart=/opt/pipecat-lan/.venv/bin/python /opt/pipecat-lan/bot.py -t webrtc --host 10.0.0.30 --port 8186
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGINT
