@@ -17,5 +17,5 @@ Tests use offline fixtures; no `.env` or credentials are required. To validate t
 ## Change boundaries
 
 - Use a separate worktree for changes to a shared checkout. Rebase on current `origin/main`, run the offline suite, and squash-merge via PR. Remove only your own temporary worktree and verified merged branches.
-- Leave [#23](https://github.com/matthewhand/pipecat-lan-private/issues/23) open for the owner; comment status only. No mic, live hardware, robot/rover motion, LAN cutover, credential/auth activation, or spend-affecting changes without owner approval. Never commit credentials.
+- Leave [#23](https://github.com/matthewhand/pipecat-lan/issues/23) open for the owner; comment status only. No mic, live hardware, robot/rover motion, LAN cutover, credential/auth activation, or spend-affecting changes without owner approval. Never commit credentials.
 - For latency work, compare like-for-like synthetic fixtures using [LOCAL-MODEL-PROFILE.md](docs/LOCAL-MODEL-PROFILE.md). Its measured `flash-lite` samples missed the sub-second target; confirm gateway routing and cost before running inference.

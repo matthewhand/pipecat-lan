@@ -67,7 +67,7 @@ LAN binding/cutover remain owner-gated.
 
 This is a planning checklist, not authorization to provision or activate ingress.
 Keep the route unavailable until the owner approves the change and records the
-results under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23).
+results under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan/issues/23).
 
 Before an approved cutover:
 

@@ -31,4 +31,4 @@ Microphone-use indicator cleared (if visible): not_run
 Fresh Connect reached Ready to talk: not_run
 ```
 
-This evidence does not replace [physical microphone and speaker acceptance (#53)](https://github.com/matthewhand/pipecat-lan-private/issues/53) or the [Ubuntu-Max service rollback checklist (#65)](https://github.com/matthewhand/pipecat-lan-private/issues/65).
+This evidence does not replace [physical microphone and speaker acceptance (#53)](https://github.com/matthewhand/pipecat-lan/issues/53) or the [Ubuntu-Max service rollback checklist (#65)](https://github.com/matthewhand/pipecat-lan/issues/65).

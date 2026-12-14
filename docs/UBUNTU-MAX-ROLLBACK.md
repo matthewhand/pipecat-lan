@@ -1,6 +1,6 @@
 # Ubuntu-Max WebRTC rollback checklist (source only)
 
-This is an offline planning document for [#65](https://github.com/matthewhand/pipecat-lan-private/issues/65). It records how to identify the Pipecat-owned image and configuration, what a rollback of that state may touch, and what must never be touched as part of it. Nothing here authorizes stopping, restarting, redeploying or inspecting any running service. Every verification step below is source-only: read files, compare recorded identities, run offline tests. No Compose command against the live project, no `docker` inspection of the running container, no gateway probe and no model call belongs in this checklist.
+This is an offline planning document for [#65](https://github.com/matthewhand/pipecat-lan/issues/65). It records how to identify the Pipecat-owned image and configuration, what a rollback of that state may touch, and what must never be touched as part of it. Nothing here authorizes stopping, restarting, redeploying or inspecting any running service. Every verification step below is source-only: read files, compare recorded identities, run offline tests. No Compose command against the live project, no `docker` inspection of the running container, no gateway probe and no model call belongs in this checklist.
 
 ## Ownership boundary
 
@@ -36,13 +36,13 @@ Run these before proposing any rollback target, and after selecting one. All ste
 - [ ] **Check the runtime module list.** The `Dockerfile` `COPY` line and `requirements.lock.txt` must be consistent at the target revision (`tests/test_deploy_config.py::test_dockerfile_copies_every_runtime_module` covers the current one). A rollback to a commit missing a runtime module would produce an image that fails at import time; verify from source before any rebuild is even discussed.
 - [ ] **Run the offline suite at the target revision in a separate worktree.** Per [AGENTS.md](../AGENTS.md): fresh `python3.12` venv, `pip install -r requirements.lock.txt`, `.venv/bin/python -m pytest -q tests`. Tests use offline fixtures; no `.env`, credentials or services are involved. Record the pass/fail counts with their date and revision.
 - [ ] **Render the Compose structure without deploying.** In a disposable worktree at the target revision, with an empty `.env`: `docker compose -f compose.yaml -f compose.ubuntu-max.yaml config --quiet`. This validates merge syntax only. It is not proof of a healthy service, and it must run against the disposable copy, never the live project directory.
-- [ ] **Record the rollback decision.** Write down: target revision, image tag, `.env` keys expected to change, offline test results, and the classification from the ownership boundary above. Keep it with the other evidence; record physical acceptance outcomes separately under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23).
+- [ ] **Record the rollback decision.** Write down: target revision, image tag, `.env` keys expected to change, offline test results, and the classification from the ownership boundary above. Keep it with the other evidence; record physical acceptance outcomes separately under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan/issues/23).
 
 A passing checklist proves only that the target state is internally consistent as source. It does not verify a live spoken turn, gateway routing or cost.
 
 ## Owner approval gate
 
-Executing any part of a rollback — stopping the container, recreating it from a different image tag, restoring an old Compose file, editing `.env`, retagging images, enabling the systemd fallback, or rebuilding — requires explicit owner approval recorded before the action, with results recorded after it under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23).
+Executing any part of a rollback — stopping the container, recreating it from a different image tag, restoring an old Compose file, editing `.env`, retagging images, enabling the systemd fallback, or rebuilding — requires explicit owner approval recorded before the action, with results recorded after it under [owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan/issues/23).
 
 - [ ] Owner approves the specific target: revision, image tag and configuration diff, as classified above.
 - [ ] Approval explicitly limits scope to Pipecat-owned artifacts; shared gateways and model services are named as untouched.

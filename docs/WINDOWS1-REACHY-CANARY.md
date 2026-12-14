@@ -82,5 +82,5 @@ check does not prove imports, WebRTC negotiation or a spoken turn.
    route, verify the Ubuntu-Max endpoint again and stop only the Windows
    canary process. A loopback-only canary never changes the live Reachy route.
 
-Keep [physical voice acceptance](https://github.com/matthewhand/pipecat-lan-private/issues/23)
+Keep [physical voice acceptance](https://github.com/matthewhand/pipecat-lan/issues/23)
 open until the actual endpoints, provider path and physical turn are verified.

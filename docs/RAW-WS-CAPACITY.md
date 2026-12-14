@@ -1,6 +1,6 @@
 # Raw-PCM ingress capacity decision table (source only)
 
-Status: **offline decision table for [#63](https://github.com/matthewhand/pipecat-lan-private/issues/63);
+Status: **offline decision table for [#63](https://github.com/matthewhand/pipecat-lan/issues/63);
 no listener, no load test and no ingress change is made or authorized by this work.**
 This document is a follow-up to the #58 authentication/rollback checklist work, not a
 prerequisite for it: #58 decided the optional header-authentication contract, and this

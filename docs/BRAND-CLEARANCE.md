@@ -5,7 +5,7 @@
 **Status:** PROVISIONAL / DO NOT IMPLEMENT. No trademark, domain, business-name or social account was registered. This is documentation, **not** legal trade-mark clearance.
 **Philosophical root:** Elenxis, referencing Socratic examination through questioning.
 **Coined second element:** Parlumen, suggesting speech / illumination; do not assert this is an established classical-language term.
-**Current technical identity stays unchanged:** repo/directory `pipecat-lan-private`, Compose service and container `pipecat-lan`, image `pipecat-lan:local`, existing DNS/ports/routes/configuration and browser UI. Do **not** create code aliases or rebrand the running site while adoption approval is pending.
+**Current technical identity stays unchanged:** GitHub repository `pipecat-lan` (renamed from `pipecat-lan-private` and made public 2026-12-14; the operator's local checkout directory may keep its old name), Compose service and container `pipecat-lan`, image `pipecat-lan:local`, existing DNS/ports/routes/configuration and browser UI. Do **not** create code aliases or rebrand the running site while adoption approval is pending.
 
 ## Preliminary evidence snapshot (25 October 2026)
 

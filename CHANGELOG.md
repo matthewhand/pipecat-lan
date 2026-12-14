@@ -6,6 +6,13 @@ tagged releases (see GitHub Releases).
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-14
+
+Post-publication polish: live-doc and test URLs updated to the renamed
+`pipecat-lan` repository (dated evidence records kept as captured), and
+the brand-clearance identity note updated for the rename. Verified
+offline and in CI: 677 tests passed.
+
 ## [0.1.1] — 2026-12-14
 
 Macro-layout cleanup and publication: operator CLIs moved from the
