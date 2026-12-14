@@ -13,7 +13,7 @@ def test_doc_exists_with_owner_approval_gate_section():
     text = DOC.read_text(encoding="utf-8")
     assert "## Owner approval gate" in text
     assert (
-        "[owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23)"
+        "[owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan/issues/23)"
         in text
     )
 

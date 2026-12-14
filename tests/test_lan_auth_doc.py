@@ -24,7 +24,7 @@ def test_raw_wss_checklist_links_to_evidence_and_owner_acceptance():
     docs = DOC.parent
     text = (docs / "RAW-WS-AUTH.md").read_text(encoding="utf-8")
     assert "## Owner approval and rollback checklist" in text
-    assert "[owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23)" in text
+    assert "[owner acceptance (#23)](https://github.com/matthewhand/pipecat-lan/issues/23)" in text
     receipt = "receipts/raw_ws_auth_20261203.json"
     assert f"[source receipt]({receipt})" in text
     assert (docs / receipt).is_file()
