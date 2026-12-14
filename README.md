@@ -140,7 +140,7 @@ The [handoff tests](tests/test_recording_job.py) use a simulated receiver.
 
 ## Docker Compose on Ubuntu-Max
 
-Use `main` in `/home/matthewh/dev/pipecat-lan-private` for the live deployment. Check the effective `LITELLM_MODEL` before recreating the service from a different checkout.
+Use `main` in `/mnt/data/active-projects/pipecat-lan-private` for the live deployment. Check the effective `LITELLM_MODEL` before recreating the service from a different checkout.
 
 ```sh
 docker compose -p pipecat-lan-private -f compose.yaml -f compose.ubuntu-max.yaml up -d --no-build --pull never --no-deps --wait pipecat
@@ -165,7 +165,7 @@ curl -fsS http://127.0.0.1:19890/health # Qwen worker
 See `/home/matthewh/dev/litellm-local-restore-20261116/README.md` for Qwen
 worker recovery and the separate ZONOS3 profile. To restore Pipecat's
 previous `tiny` settings, run
-`/home/matthewh/dev/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
+`/mnt/data/active-projects/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
 
 Before reverting any of it, use the [source-only Ubuntu-Max WebRTC rollback
 checklist](docs/UBUNTU-MAX-ROLLBACK.md): it separates Pipecat-owned image and
