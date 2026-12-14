@@ -12,4 +12,4 @@ This supersedes earlier source-only, no-inference, failed-LAN-check and pending 
 - Local squash integration on main; no Git remote or GitHub PR exists here.
 - Tailscale Serve is still disabled pending owner sign-in. Physical browser/phone microphone acceptance remains outstanding.
 - Separate Reachy port 8187 was not changed by this fix.
-- Evidence and rollback: VALIDATION-2026-10-26.md and reports/.
+- Evidence and rollback: VALIDATION-2026-10-26.md and archived reports/ (docs/archive/reports/).
