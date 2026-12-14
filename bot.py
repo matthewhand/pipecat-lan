@@ -1,4 +1,5 @@
 """LAN voice agent with an explicit, gated direct-local Ming profile."""
+import asyncio
 import os
 from dataclasses import replace
 from config import Settings, flag
@@ -166,15 +167,22 @@ async def bot(runner_args: RunnerArguments):
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
-        if recording:
-            recording.finish()
-        await runner.cancel()
+        try:
+            if recording:
+                recording.finish()
+        finally:
+            await runner.cancel()
 
     try:
         await runner.run()
     finally:
         if recording:
             recording.finish()
+            try:
+                await asyncio.shield(recording.drain())
+            except asyncio.CancelledError:
+                logger.warning("session teardown interrupted while draining recording handoffs")
+                raise
 
 if __name__ == "__main__":
     from pathlib import Path

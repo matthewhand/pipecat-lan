@@ -48,6 +48,10 @@ def test_doc_limits_match_source_constants(monkeypatch):
     # Message-size caps enforced by the serializer.
     assert str(rps.MAX_AUDIO_MESSAGE_BYTES) in src  # audio cap constant value
     assert str(rps.MAX_TEXT_MESSAGE_BYTES // (1024 * 1024)) + " MiB" in src
+    # The text cap is measured in characters (len(str)), not wire bytes; the
+    # qualifier must be on the text-cap row itself, not just anywhere in prose.
+    text_row = next(line for line in src.splitlines() if "Text message size" in line)
+    assert "characters" in text_row.lower()
     assert f"{MAX_IMAGE_BYTES // 1024} KiB" in src  # image payload cap
     # Admission lease defaults.
     ttl = client_admission._default_ttl()

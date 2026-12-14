@@ -168,3 +168,93 @@ def test_capture_stops_without_upload_until_session_ends(monkeypatch, stop_at_li
         assert not recorder.pcm
 
     asyncio.run(run())
+
+
+def test_finish_without_running_loop_drops_handoff_without_raising():
+    # Teardown can run outside an event loop during shutdown; finish() must
+    # degrade to a logged drop instead of raising RuntimeError (which would
+    # mask the original teardown path in bot.py).
+    proc = SessionRecording(ORIGIN)
+    proc.pcm.extend(_pcm())
+    proc.finish()
+    assert proc.finished
+    assert not proc.pcm
+    assert not recording_job.PENDING
+
+
+def test_submit_recording_swallows_encode_errors(monkeypatch):
+    _FakeClient.calls.clear()
+    monkeypatch.setattr(recording_job.httpx, "AsyncClient", _FakeClient)
+    # Non-bytes payload fails WAV encoding inside the handoff; that must be
+    # warn-and-return, never an exception escaping the background task.
+    asyncio.run(submit_recording(ORIGIN, "not-bytes"))
+    assert _FakeClient.calls == []
+
+
+def test_drain_awaits_own_in_flight_handoff(monkeypatch):
+    submitted = []
+
+    async def slow_submit(origin, pcm):
+        await asyncio.sleep(0.05)
+        submitted.append((origin, bytes(pcm)))
+
+    monkeypatch.setattr(recording_job, "submit_recording", slow_submit)
+
+    async def run():
+        proc = SessionRecording(ORIGIN)
+        proc.pcm.extend(_pcm())
+        proc.finish()
+        assert recording_job.PENDING
+        await proc.drain(timeout=5.0)
+        assert proc._submit_task is None
+        assert not recording_job.PENDING
+
+    asyncio.run(run())
+    assert submitted == [(ORIGIN, _pcm())]
+
+
+def test_drain_never_touches_another_sessions_handoff(monkeypatch):
+    submitted = []
+
+    async def submit(origin, pcm):
+        await asyncio.sleep(0.05 if pcm[:1] == b"\x01" else 0.3)
+        submitted.append(bytes(pcm))
+
+    monkeypatch.setattr(recording_job, "submit_recording", submit)
+
+    async def run():
+        mine = SessionRecording(ORIGIN)
+        mine.pcm.extend(b"\x01\x00" * 16000)
+        mine.finish()
+        other = SessionRecording(ORIGIN)
+        other.pcm.extend(b"\x02\x00" * 16000)
+        other.finish()
+        await mine.drain(timeout=5.0)
+        # The other session's slower handoff is still in flight, uncancelled.
+        assert other._submit_task is not None and not other._submit_task.cancelled()
+        await other.drain(timeout=5.0)
+
+    asyncio.run(run())
+    assert submitted == [b"\x01\x00" * 16000, b"\x02\x00" * 16000]
+
+
+def test_non_mono_audio_warns_once_and_captures_nothing(monkeypatch):
+    monkeypatch.setattr(FrameProcessor, "process_frame", AsyncMock())
+    messages = []
+    sink_id = recording_job.logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+
+    async def run():
+        proc = SessionRecording(ORIGIN)
+        proc.push_frame = AsyncMock()
+        await proc.process_frame(StartFrame(), None)
+        frame = InputAudioRawFrame(audio=_pcm(), sample_rate=16000, num_channels=2)
+        await proc.process_frame(frame, None)
+        await proc.process_frame(frame, None)
+        assert not proc.pcm
+
+    try:
+        asyncio.run(run())
+    finally:
+        recording_job.logger.remove(sink_id)
+    warnings = [m for m in messages if "non-mono" in m]
+    assert len(warnings) == 1

@@ -16,7 +16,7 @@ What the service enforces today, per raw-WS session:
 | Limit | Value | Source |
 | --- | --- | --- |
 | Audio message size | 65536 bytes (64 KiB; 2 s of 16 kHz mono S16LE) | `raw_pcm_serializer.py`: `MAX_AUDIO_MESSAGE_BYTES = 64 * 1024` |
-| Text message size | 1 MiB | `raw_pcm_serializer.py`: `MAX_TEXT_MESSAGE_BYTES = 1024 * 1024` |
+| Text message size | 1 MiB of characters (`len(str)` cap; multibyte UTF-8 can exceed 1 MiB on the wire) | `raw_pcm_serializer.py`: `MAX_TEXT_MESSAGE_BYTES = 1024 * 1024`, compared against `len(data)` on the decoded string |
 | Image payload (`image` message) | 700 KiB decoded | `vision_tool.py`: `MAX_IMAGE_BYTES = 700 * 1024` |
 | Admission lease TTL | 300 s by default, `PIPECAT_ADMISSION_TTL_S` | `client_admission.py`: `_default_ttl()` falls back to 300.0 |
 | Ping interval advertised to clients | 10 s at the default TTL (`min(10.0, ttl / 3)`) | `client_admission.py`: `ping_interval_s`; sent in the `ready` reply by `raw_ws_control.py` |
