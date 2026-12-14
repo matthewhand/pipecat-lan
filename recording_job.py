@@ -55,8 +55,16 @@ async def submit_recording(origin, pcm):
                 logger.warning("recording job rejected by hub (HTTP {})", response.status_code)
                 return
             logger.info("recording job accepted by hub")
+    except asyncio.CancelledError:
+        logger.warning("recording handoff cancelled before the hub accepted it")
+        raise
+    except (TypeError, ValueError, wave.Error):
+        logger.warning("recording could not be encoded for the hub handoff")
     except (httpx.HTTPError, OSError):
         logger.warning("recording job could not reach hub")
+
+
+DRAIN_TIMEOUT_S = 20.0  # matches the hub submit timeout; a viable handoff is not cut short
 
 
 class SessionRecording(FrameProcessor):
@@ -69,6 +77,8 @@ class SessionRecording(FrameProcessor):
         self.pcm = bytearray()
         self.active = False
         self.finished = False
+        self._warned_non_mono = False
+        self._submit_task = None
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
@@ -78,6 +88,12 @@ class SessionRecording(FrameProcessor):
             self.active = False
         elif isinstance(frame, (EndFrame, CancelFrame)):
             self.finish()
+        elif self.active and isinstance(frame, InputAudioRawFrame) and frame.num_channels != 1:
+            if not self._warned_non_mono:
+                self._warned_non_mono = True
+                logger.warning(
+                    "recording: ignoring non-mono microphone audio ({} channels); "
+                    "this session will not be transcribed", frame.num_channels)
         elif self.active and isinstance(frame, InputAudioRawFrame) and frame.num_channels == 1:
             audio = await self.resampler.resample(frame.audio, frame.sample_rate, RATE)
             # A disconnect can finish the session while resampling is in flight.
@@ -99,6 +115,35 @@ class SessionRecording(FrameProcessor):
         if len(PENDING) >= 3:
             logger.warning("recording handoff queue is full")
             return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            logger.warning("recording handoff dropped: no running event loop at teardown")
+            return
         task = asyncio.create_task(submit_recording(self.origin, audio))
+        self._submit_task = task
         PENDING.add(task)
-        task.add_done_callback(PENDING.discard)
+        task.add_done_callback(self._submit_done)
+
+    def _submit_done(self, task):
+        PENDING.discard(task)
+        if self._submit_task is task:
+            self._submit_task = None
+        # Retrieve (and log) unexpected failures instead of leaking them to GC.
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("recording handoff failed unexpectedly")
+
+    async def drain(self, timeout=DRAIN_TIMEOUT_S):
+        """Await this session's own handoff at teardown.
+
+        Scoped to this session's task only: one session's teardown must never
+        wait on, or cancel, another session's in-flight submission.
+        """
+        task = self._submit_task
+        if task is None:
+            return
+        _done, pending = await asyncio.wait({task}, timeout=timeout)
+        if pending:
+            logger.warning("recording handoff drain timed out; cancelling this session's submission")
+            task.cancel()
+            await asyncio.wait({task}, timeout=1.0)
