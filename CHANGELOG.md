@@ -6,6 +6,14 @@ tagged releases (see GitHub Releases).
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-14
+
+Macro-layout cleanup and publication: operator CLIs moved from the
+repository root into `tools/` (#118), live docs genericized to
+checkout-relative paths, `CODE_OF_CONDUCT.md` added, and the repository
+renamed to `pipecat-lan` and made public after a clean full-history
+secret scan (#119). Verified offline and in CI: 677 tests passed.
+
 ## [0.1.0] — 2026-12-14
 
 First publication-ready baseline. Consolidates the dangling-worktree
