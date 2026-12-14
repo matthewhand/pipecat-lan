@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from p0_preflight import inspect_route, route_warnings
+from tools.p0_preflight import inspect_route, route_warnings
 
 
 def synthetic_config(primary, fallback):
@@ -192,7 +192,7 @@ def test_downstream_alias_loop_and_oversize_graph_are_rejected():
 def run_cli(tmp_path, monkeypatch):
     # Execute the real entry point with a sibling .env and an in-memory HTTP opener.
     script = tmp_path / "p0_preflight.py"
-    shutil.copyfile(Path(__file__).resolve().parents[1] / script.name, script)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "tools" / script.name, script)
     monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path), "LITELLM_MODEL": "fixture-route"})
     gateway_config = tmp_path / "open-litellm-private" / "litellm-config.local.yaml"
     gateway_config.parent.mkdir()

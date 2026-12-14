@@ -50,11 +50,11 @@ so the boundary below is enforced, not aspirational:
 
 Run from a checkout with the locked venv; none of these run in production:
 
-- `doctor.py` — credential-free GET status checks for gateway/STT/TTS endpoints.
-- `p0_preflight.py` — model-role and gateway-configuration inspection report.
-- `local_latency_benchmark.py` — loopback latency measurement (historical
+- `tools/doctor.py` — credential-free GET status checks for gateway/STT/TTS endpoints.
+- `tools/p0_preflight.py` — model-role and gateway-configuration inspection report.
+- `tools/local_latency_benchmark.py` — loopback latency measurement (historical
   timings in [LOCAL-MODEL-PROFILE.md](LOCAL-MODEL-PROFILE.md)).
-- `deployment_receipt.py` — deployment-receipt generation helpers
+- `tools/deployment_receipt.py` — deployment-receipt generation helpers
   (see [DEPLOYMENT-RECEIPT.md](DEPLOYMENT-RECEIPT.md)).
 - `scripts/` — `local_voice_receipt.cjs` (byte-identical synthetic receipt
   regeneration), `webrtc_acceptance.py`, `windows1_canary.py`.
