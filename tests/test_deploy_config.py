@@ -30,6 +30,9 @@ def test_deploy_host_and_port_are_env_configurable():
 def test_healthcheck_covers_pipecat_stt_and_tts(monkeypatch):
     override = (ROOT / "compose.ubuntu-max.yaml").read_text()
     assert "healthcheck.py" in override
+    # Both profiles share the one healthcheck implementation (no inline dup).
+    base = (ROOT / "compose.yaml").read_text()
+    assert "healthcheck.py" in base and "urllib.request.urlopen" not in base
     for key in ("PIPECAT_HOST", "PIPECAT_PORT", "STT_BASE_URL", "TTS_HUB_BASE_URL"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("LITELLM_API_KEY", "fixture")
