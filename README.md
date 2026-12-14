@@ -115,8 +115,8 @@ The [handoff tests](tests/test_recording_job.py) use a simulated receiver.
 
 ### Operator diagnostics
 
-- `.venv/bin/python doctor.py` performs credential-free metadata GETs for the gateway, STT and TTS endpoints and an auxiliary ASR hub (`ASR_HUB_BASE_URL`, default port 18080). An unavailable auxiliary hub also gives a nonzero exit.
-- `.venv/bin/python p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. The offline route review follows aliases and combines explicit, wildcard, default, context-window and content-policy fallbacks. It lists possible destinations. A zero member count means the static file lacks a definition. A missing or invalid token limit on any possible route leaves the overall limit unknown, even if another member has an explicit zero. Runtime database overrides, provider selection, billing and microphone acceptance require separate evidence.
+- `.venv/bin/python tools/doctor.py` performs credential-free metadata GETs for the gateway, STT and TTS endpoints and an auxiliary ASR hub (`ASR_HUB_BASE_URL`, default port 18080). An unavailable auxiliary hub also gives a nonzero exit.
+- `.venv/bin/python tools/p0_preflight.py` checks the selected models and inspects the operator's local LiteLLM configuration at `~/open-litellm-private/litellm-config.local.yaml`. The offline route review follows aliases and combines explicit, wildcard, default, context-window and content-policy fallbacks. It lists possible destinations. A zero member count means the static file lacks a definition. A missing or invalid token limit on any possible route leaves the overall limit unknown, even if another member has an explicit zero. Runtime database overrides, provider selection, billing and microphone acceptance require separate evidence.
 
 ## P0.5 voice safety (source-only)
 
@@ -143,7 +143,7 @@ The [handoff tests](tests/test_recording_job.py) use a simulated receiver.
 
 ## Docker Compose on Ubuntu-Max
 
-Use `main` in `/mnt/data/active-projects/pipecat-lan-private` for the live deployment. Check the effective `LITELLM_MODEL` before recreating the service from a different checkout.
+Use `main` in this checkout for the live deployment. Check the effective `LITELLM_MODEL` before recreating the service from a different checkout.
 
 ```sh
 docker compose -p pipecat-lan-private -f compose.yaml -f compose.ubuntu-max.yaml up -d --no-build --pull never --no-deps --wait pipecat
@@ -168,7 +168,7 @@ curl -fsS http://127.0.0.1:19890/health # Qwen worker
 See the operator's local LiteLLM restore notes (kept outside this
 repository) for Qwen worker recovery and the separate ZONOS3 profile. To restore Pipecat's
 previous `tiny` settings, run
-`/mnt/data/active-projects/pipecat-lan-private/rollback/local-cutover-20261113/restore-tiny.sh`.
+`rollback/local-cutover-20261113/restore-tiny.sh` from the checkout root (operator-local tooling, not tracked).
 
 Before reverting any of it, use the [source-only Ubuntu-Max WebRTC rollback
 checklist](docs/UBUNTU-MAX-ROLLBACK.md): it separates Pipecat-owned image and

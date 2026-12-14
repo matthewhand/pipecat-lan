@@ -47,4 +47,4 @@ gateway route, fallback policy or speech readiness.
   remains unverified. No new probe or call was made to check it here.
 - Explicit drift, partial and unknown states are fixture-tested in
   `tests/test_deployment_receipt.py`; generation helpers live in
-  `deployment_receipt.py`. No service, container or running route was changed.
+  `tools/deployment_receipt.py`. No service, container or running route was changed.

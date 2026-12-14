@@ -1,7 +1,7 @@
 """Fixture-only tests for the local latency benchmark helpers (issue #8).
 
 No network, microphone, user audio, credentials or live inference here: the
-real loopback benchmark lives in local_latency_benchmark.py.
+real loopback benchmark lives in tools/local_latency_benchmark.py.
 """
 import asyncio
 import io
@@ -11,7 +11,7 @@ import wave
 import httpx
 import pytest
 
-from local_latency_benchmark import (
+from tools.local_latency_benchmark import (
     LLM_CANDIDATES,
     build_e2e_result,
     build_report,

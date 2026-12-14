@@ -6,7 +6,7 @@ from urllib.error import URLError
 
 import pytest
 
-import doctor
+from tools import doctor
 import healthcheck
 
 ROOT = Path(__file__).resolve().parents[1]

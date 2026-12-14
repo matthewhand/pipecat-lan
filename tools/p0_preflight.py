@@ -9,7 +9,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import yaml
 from dotenv import load_dotenv
@@ -258,7 +261,11 @@ def main():
 
 
 if __name__ == "__main__":
-    # Load the .env sibling to this script explicitly: stack-walking dotenv
-    # discovery is nondeterministic under coverage and foreign cwds.
-    load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
+    # Checkout-root .env explicitly (tools/ has none): deterministic under
+    # coverage and foreign cwds, unlike stack-walking dotenv discovery.
+    _here = Path(__file__).resolve().parent
+    _env = _here / ".env"
+    if not _env.exists() and _here.name == "tools":
+        _env = _here.parent / ".env"
+    load_dotenv(_env, override=False)
     main()

@@ -6,7 +6,7 @@ cases. The readiness contract from PR #3 is reused, not reimplemented.
 """
 import pytest
 
-from deployment_receipt import alias_state, identity_state, readiness_state, render_receipt
+from tools.deployment_receipt import alias_state, identity_state, readiness_state, render_receipt
 
 EXPECTED_IDENTITY = {
     "source_commit": "abc1234",
