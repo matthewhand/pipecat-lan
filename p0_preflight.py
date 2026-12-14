@@ -258,5 +258,7 @@ def main():
 
 
 if __name__ == "__main__":
-    load_dotenv(override=False)
+    # Load the .env sibling to this script explicitly: stack-walking dotenv
+    # discovery is nondeterministic under coverage and foreign cwds.
+    load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
     main()

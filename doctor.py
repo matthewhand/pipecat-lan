@@ -1,5 +1,6 @@
 """Network read-only status checks. No inference, no POST, never print credentials."""
 import os
+from pathlib import Path
 import urllib.request
 
 from dotenv import load_dotenv
@@ -33,5 +34,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    load_dotenv(override=False)
+    # Sibling .env explicitly (see p0_preflight.py): deterministic under
+    # coverage and foreign cwds.
+    load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
     raise SystemExit(main())
