@@ -1,11 +1,11 @@
 # Pipecat LAN voice service
 
-[![CI](https://github.com/matthewhand/pipecat-lan-private/actions/workflows/ci.yml/badge.svg)](https://github.com/matthewhand/pipecat-lan-private/actions/workflows/ci.yml)
+[![CI](https://github.com/matthewhand/pipecat-lan/actions/workflows/ci.yml/badge.svg)](https://github.com/matthewhand/pipecat-lan/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Talk to a voice assistant from a browser over WebRTC or from a thin client over a raw PCM WebSocket. Pipecat connects speech recognition, a configurable LLM endpoint and speech synthesis. The local browser page serves its own interface and requests microphone access when you select **Connect**. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module map and boundaries.
 
-The legacy Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan-private/issues/23) remains open. The earlier [Ming speech synthesis candidate](docs/MING_TTS_CANARY_20261130.md) has retained offline coverage.
+The legacy Ubuntu-Max profile runs on a trusted LAN without authentication. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan/issues/23#issuecomment-7245165429) used `0db1c2b`. The [physical microphone and LAN acceptance issue](https://github.com/matthewhand/pipecat-lan/issues/23) remains open. The earlier [Ming speech synthesis candidate](docs/MING_TTS_CANARY_20261130.md) has retained offline coverage.
 
 ## Ming owner-gated local profile
 
@@ -23,7 +23,7 @@ The screenshot below shows the earlier layout.
 
 ![Pipecat LAN local voice page showing Ready to talk and a Disconnect button](docs/media/local-voice-ready.png)
 
-Historical `synthetic_fake_microphone` screenshot: Chromium reached **Ready to talk** on `/local/` in an isolated loopback session. The separate [reproducible synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page JavaScript with mocked browser APIs in Node. It checks the status transitions, offer target, matching ready acknowledgement, reply-track handling, autoplay recovery and teardown. It does not replay Chromium or verify audio packets, audible playback or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan-private/issues/23), [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53)).
+Historical `synthetic_fake_microphone` screenshot: Chromium reached **Ready to talk** on `/local/` in an isolated loopback session. The separate [reproducible synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page JavaScript with mocked browser APIs in Node. It checks the status transitions, offer target, matching ready acknowledgement, reply-track handling, autoplay recovery and teardown. It does not replay Chromium or verify audio packets, audible playback or a spoken turn. Physical microphone, speaker and spoken-reply acceptance remain open ([#23](https://github.com/matthewhand/pipecat-lan/issues/23), [#53](https://github.com/matthewhand/pipecat-lan/issues/53)).
 
 With Node.js on `PATH` and the [Python test environment](#first-run-on-the-development-host) set up, run this from the repository root to compare the generated receipt byte for byte without overwriting the committed file:
 
@@ -94,7 +94,7 @@ For an approved local session, use a spare loopback port. Open [the local voice 
 .venv/bin/python bot.py -t webrtc --host 127.0.0.1 --port 18186
 ```
 
-The Ubuntu-Max Compose service has its own bind address and port. LAN browser microphone access requires a secure browser origin, an access policy and working WebRTC connectivity. For the owner’s [physical acceptance record (#23)](https://github.com/matthewhand/pipecat-lan-private/issues/23), note the source revision and image, browser and device, whether a spoken input produced an audible reply on the physical speaker, and whether reconnect recovered. Record the LAN access and rollback decision separately.
+The Ubuntu-Max Compose service has its own bind address and port. LAN browser microphone access requires a secure browser origin, an access policy and working WebRTC connectivity. For the owner’s [physical acceptance record (#23)](https://github.com/matthewhand/pipecat-lan/issues/23), note the source revision and image, browser and device, whether a spoken input produced an audible reply on the physical speaker, and whether reconnect recovered. Record the LAN access and rollback decision separately.
 
 ### Optional microphone transcription
 
@@ -176,7 +176,7 @@ configuration from shared gateways and requires an explicit owner approval gate.
 
 ## Historical live status (2026-10-26)
 
-The buffered TTS lifecycle was fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. These results and the matching runtime source hashes describe the 2026-10-26 container only. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan-private/issues/23#issuecomment-7245165429) is still `0db1c2b`.
+The buffered TTS lifecycle was fixed and the Compose voice path passed a sequential LAN test from Ubuntu-GTX: two spoken replies, disconnect/reconnect, then a third reply. First audible response after input was 2.7–5.9 seconds in this three-turn sample. These results and the matching runtime source hashes describe the 2026-10-26 container only. The [last recorded deployment](https://github.com/matthewhand/pipecat-lan/issues/23#issuecomment-7245165429) is still `0db1c2b`.
 
 The [3 December 2026 source receipt](docs/receipts/ming-owner-gate-20261203.json) records a historical offline snapshot: **526 passed / 0 failed / 0 skipped** Python tests and **4 Node browser lifecycle cases**. These counts describe the source tested at the time and are not evidence of physical voice acceptance. To verify the current checkout, run the [offline suite](#first-run-on-the-development-host).
 
@@ -440,7 +440,7 @@ for the boundary between this runner and its shared backends.
 | `GET /readiness` returns 503 `unknown` with `missing_targets` or `invalid_targets` | Check the configured metadata roots. No probe ran. |
 | 503 `unavailable` / `backend_unavailable` | Check the affected dependency labels for refused connections, timeouts, invalid metadata or a missing or duplicate pinned model. |
 | 503 `stale` / `refresh_in_progress` | Wait for the in-flight refresh. Old observations are deliberately omitted. |
-| 503 `unknown` / `effective_route_unverified` | Metadata succeeded. Check the gateway route and cost decision in [#55](https://github.com/matthewhand/pipecat-lan-private/issues/55) before inference. Physical playback and reconnect require [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53). |
+| 503 `unknown` / `effective_route_unverified` | Metadata succeeded. Check the gateway route and cost decision in [#55](https://github.com/matthewhand/pipecat-lan/issues/55) before inference. Physical playback and reconnect require [#53](https://github.com/matthewhand/pipecat-lan/issues/53). |
 
 The [catalog fixtures](tests/test_voice_pipelines.py) and [readiness fixtures](tests/test_readiness.py)
 exercise these results offline. The [configuration review](docs/receipts/flash-lite-route-review.json)
@@ -462,11 +462,11 @@ This is a source-only contract. Runtime speech, recovered backends and the effec
 
 Owner-gated items stay open; none of these entries claim a physical spoken turn. Each linked issue carries scope, acceptance criteria and execution boundaries.
 
-- [ ] **Physical microphone + speaker acceptance for `/local/`** — [#53](https://github.com/matthewhand/pipecat-lan-private/issues/53), tied to the still-open [#23](https://github.com/matthewhand/pipecat-lan-private/issues/23). Record source commit/image, real browser and devices, spoken input → transcript, audible reply from the physical speaker, reconnect, and the LAN/rollback decision. Only the owner closes #23.
-- [x] **Reproducible offline browser first-run receipt** — [#56](https://github.com/matthewhand/pipecat-lan-private/issues/56). The [synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page with mocked browser APIs in Node. It is separate from the historical Chromium fake-mic screenshot above. Neither verifies physical audio playback or a spoken turn.
-- [x] **Refresh README status and add this roadmap** — [#54](https://github.com/matthewhand/pipecat-lan-private/issues/54). Docs-only: historical counts are dated, the preview caption is labelled synthetic, `/local/` vs `/client/` is clarified, and `docs/DEPLOYMENT-RECEIPT.md` points to the newer receipt.
-- [ ] **Confirm LiteLLM group routing and cost before live inference** — [#55](https://github.com/matthewhand/pipecat-lan-private/issues/55). `docs/LOCAL-MODEL-PROFILE.md` measured `flash-lite` at 1.015–1.067 s (sub-second target missed); a loopback gateway can still route to paid providers. No model call or spend change before owner sign-off.
-- [x] **Header authentication for raw-PCM ingress** — [#51](https://github.com/matthewhand/pipecat-lan-private/issues/51). Source and bounded offline fixtures only: header-only Bearer contract, fail-closed validation, rotation/revocation and redaction, narrow route allowlist, no URL secret, no `/start` bootstrap. Do not activate credentials or expose an authenticated route through deployment.
+- [ ] **Physical microphone + speaker acceptance for `/local/`** — [#53](https://github.com/matthewhand/pipecat-lan/issues/53), tied to the still-open [#23](https://github.com/matthewhand/pipecat-lan/issues/23). Record source commit/image, real browser and devices, spoken input → transcript, audible reply from the physical speaker, reconnect, and the LAN/rollback decision. Only the owner closes #23.
+- [x] **Reproducible offline browser first-run receipt** — [#56](https://github.com/matthewhand/pipecat-lan/issues/56). The [synthetic receipt](docs/receipts/local-voice-first-run.json) exercises the page with mocked browser APIs in Node. It is separate from the historical Chromium fake-mic screenshot above. Neither verifies physical audio playback or a spoken turn.
+- [x] **Refresh README status and add this roadmap** — [#54](https://github.com/matthewhand/pipecat-lan/issues/54). Docs-only: historical counts are dated, the preview caption is labelled synthetic, `/local/` vs `/client/` is clarified, and `docs/DEPLOYMENT-RECEIPT.md` points to the newer receipt.
+- [ ] **Confirm LiteLLM group routing and cost before live inference** — [#55](https://github.com/matthewhand/pipecat-lan/issues/55). `docs/LOCAL-MODEL-PROFILE.md` measured `flash-lite` at 1.015–1.067 s (sub-second target missed); a loopback gateway can still route to paid providers. No model call or spend change before owner sign-off.
+- [x] **Header authentication for raw-PCM ingress** — [#51](https://github.com/matthewhand/pipecat-lan/issues/51). Source and bounded offline fixtures only: header-only Bearer contract, fail-closed validation, rotation/revocation and redaction, narrow route allowlist, no URL secret, no `/start` bootstrap. Do not activate credentials or expose an authenticated route through deployment.
 - [ ] **Ming owner-gated live profile** — [operator checklist](docs/MING_LIVE_20261203.md) and [source receipt](docs/receipts/ming-owner-gate-20261203.json). Source preparation only; runtime acceptance and hardware evidence are separate.
 
 Boundaries for every open item: no live inference, physical microphone or speaker, credential activation, auth changes on a running service, spend-affecting changes, LAN cutover, or restart of shared services without explicit owner approval. Keep the native Ming runtime and native artifacts out of these tasks.
