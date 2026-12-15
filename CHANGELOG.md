@@ -6,6 +6,12 @@ tagged releases (see GitHub Releases).
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-15
+
+Lock correction from Amazon Q review on #134: onnxruntime held at
+1.32.0 instead of the resolver-selected 1.24.4 downgrade. Verified
+offline and in CI: 729 tests passed, pip-audit clean.
+
 ## [0.1.4] — 2026-12-15
 
 Dependency lock refresh: transitive dependencies updated within the
