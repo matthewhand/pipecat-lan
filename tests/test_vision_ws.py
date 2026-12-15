@@ -1,5 +1,4 @@
 """TDD tests for raw-WS `image` control message, `ImageStore`, and `look` vision tool."""
-import asyncio
 import base64
 import unittest
 from types import SimpleNamespace

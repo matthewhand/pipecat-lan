@@ -145,9 +145,9 @@ def test_ttl_expiry_two_calls(monkeypatch):
         return httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False, follow_redirects=False)
     t = [0.0]
     readiness.install_readiness(app, client_factory=factory, clock=lambda: t[0])
-    r1 = req(app)
+    req(app)
     t[0] = 100.0
-    r2 = req(app)
+    req(app)
     assert calls["n"] == 2
 
 

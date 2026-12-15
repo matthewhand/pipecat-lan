@@ -44,14 +44,16 @@ def validate_route_review(doc):
     """Reject any deviation from the frozen unverified receipt shape."""
     if not isinstance(doc, dict):
         raise ValueError("route review must be a JSON object")
-    keys = set(doc)
-    if keys != ALLOWLIST:
-        raise ValueError(f"keys outside allowlist: missing={sorted(ALLOWLIST - keys)} "
-                         f"extra={sorted(keys - ALLOWLIST)}")
+    # Forbidden-name scan first: a smuggled api_key/transcript/audio field
+    # must be named as such, not masked by the generic allowlist failure.
     for key in doc:
         lowered = key.lower()
         if any(part in lowered for part in FORBIDDEN_KEY_PARTS):
             raise ValueError(f"forbidden field name: {key}")
+    keys = set(doc)
+    if keys != ALLOWLIST:
+        raise ValueError(f"keys outside allowlist: missing={sorted(ALLOWLIST - keys)} "
+                         f"extra={sorted(keys - ALLOWLIST)}")
     for key, expected in EXPECTED.items():
         value = doc[key]
         if isinstance(expected, int) and not isinstance(expected, bool):
@@ -60,8 +62,6 @@ def validate_route_review(doc):
                 raise ValueError(f"{key} must be an int, got {type(value).__name__}")
         if value != expected:
             raise ValueError(f"{key} changed: {value!r} != {expected!r}")
-    if not isinstance(doc["cost"], str):
-        raise ValueError("cost must be the string 'unverified', not a number")
     for key, value in doc.items():
         if isinstance(value, str) and _URL_RE.search(value):
             raise ValueError(f"{key} contains a URL: {value!r}")
@@ -96,35 +96,32 @@ def mutate(doc, **changes):
     return changed
 
 
-COUNTEREXAMPLES = [
-    # A fallback appears — explicit, group, or wildcard alike.
-    mutate(load_receipt(), explicit_alias_group_or_wildcard_fallbacks=["*"]),
-    mutate(load_receipt(), explicit_alias_group_or_wildcard_fallbacks=["gemini-3.5-flash-lite-backup"]),
-    # A model call is claimed to have happened.
-    mutate(load_receipt(), model_calls=1),
-    mutate(load_receipt(), model_calls="0"),
-    # Cost is claimed known — as a number or as any other string.
-    mutate(load_receipt(), cost=0.0),
-    mutate(load_receipt(), cost=0),
-    mutate(load_receipt(), cost="free"),
-    # Route or sign-off claimed verified.
-    mutate(load_receipt(), effective_route="verified"),
-    mutate(load_receipt(), owner_signoff="approved"),
-    mutate(load_receipt(), alias="flash"),
-    # Credential/transcript/URL smuggling via new or repurposed fields.
-    mutate(load_receipt(), api_key="fixture-secret"),
-    mutate(load_receipt(), transcript="fixture words"),
-    mutate(load_receipt(), operator_reference="https://gateway.invalid/review.json"),
-    # Digest tampering: still hex, no longer the checked-in value.
-    mutate(load_receipt(), sha256="0" * 64),
-    mutate(load_receipt(), sha256="not-hex"),
+# Mutation specs only — documents are built inside the test from the
+# loaded receipt, so collection never touches disk (#131 review).
+MUTATIONS = [
+    pytest.param({"explicit_alias_group_or_wildcard_fallbacks": ["*"]}, id="wildcard-fallback"),
+    pytest.param({"explicit_alias_group_or_wildcard_fallbacks": ["gemini-3.5-flash-lite-backup"]},
+                 id="explicit-fallback"),
+    pytest.param({"model_calls": 1}, id="model-calls-claimed"),
+    pytest.param({"model_calls": "0"}, id="model-calls-string"),
+    pytest.param({"cost": 0.0}, id="cost-float"),
+    pytest.param({"cost": 0}, id="cost-int"),
+    pytest.param({"cost": "free"}, id="cost-string"),
+    pytest.param({"effective_route": "verified"}, id="route-verified"),
+    pytest.param({"owner_signoff": "approved"}, id="signoff-approved"),
+    pytest.param({"alias": "flash"}, id="alias-changed"),
+    pytest.param({"api_key": "fixture-secret"}, id="smuggled-api-key"),
+    pytest.param({"transcript": "fixture words"}, id="smuggled-transcript"),
+    pytest.param({"operator_reference": "https://gateway.invalid/review.json"}, id="url-value"),
+    pytest.param({"sha256": "0" * 64}, id="digest-tampered"),
+    pytest.param({"sha256": "not-hex"}, id="digest-not-hex"),
 ]
 
 
-@pytest.mark.parametrize("doc", COUNTEREXAMPLES)
-def test_route_review_validator_rejects_counterexamples(doc):
+@pytest.mark.parametrize("changes", MUTATIONS)
+def test_route_review_validator_rejects_counterexamples(changes):
     with pytest.raises(ValueError):
-        validate_route_review(doc)
+        validate_route_review(mutate(load_receipt(), **changes))
 
 
 def test_route_review_validator_requires_exact_key_set():
@@ -134,5 +131,5 @@ def test_route_review_validator_requires_exact_key_set():
         validate_route_review(doc)
     doc = load_receipt()
     doc["audio_base64"] = "AAAA"
-    with pytest.raises(ValueError, match="allowlist"):
+    with pytest.raises(ValueError, match="forbidden"):
         validate_route_review(doc)

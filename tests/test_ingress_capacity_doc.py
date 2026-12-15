@@ -5,7 +5,6 @@ socket, load test or deployment is involved. They keep the operator table
 honest about what source actually enforces today versus what a future ingress
 must decide.
 """
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

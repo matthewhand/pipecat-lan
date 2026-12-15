@@ -45,7 +45,7 @@ def result_for_turn(turn, target):
 
 
 def computed_turns(fixture=None):
-    fixture = fixture or load_fixture()
+    fixture = load_fixture() if fixture is None else fixture
     target = fixture["target_seconds"]
     return [(turn, result_for_turn(turn, target)) for turn in fixture["turns"]]
 

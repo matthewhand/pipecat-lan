@@ -138,7 +138,8 @@ def patched_host():
 
 
 def test_compatible_runtime_check_has_no_process(tmp_path, capsys, forbid_io):
-    with patched_host()[0], patched_host()[1], patched_host()[2], \
+    p0, p1, p2 = patched_host()
+    with p0, p1, p2, \
          patch.object(canary.subprocess, "run", side_effect=AssertionError("child launched")):
         assert run_cli(tmp_path, config_text(), "--check-runtime") == 0
     assert "runtime metadata matches" in capsys.readouterr().out
@@ -162,7 +163,8 @@ def test_tts_instructions_and_voice_flow_to_env(tmp_path):
 
 def test_run_foreground_uses_mocked_subprocess_and_atomic_env(tmp_path, forbid_io):
     proc = subprocess.CompletedProcess([], 0)
-    with patched_host()[0], patched_host()[1], patched_host()[2], \
+    p0, p1, p2 = patched_host()
+    with p0, p1, p2, \
          patch.object(canary.subprocess, "run", return_value=proc) as run, \
          patch.dict(os.environ, {"HTTP_PROXY": "http://proxy.invalid", "LITELLM_API_KEY": "inherited-secret",
                                  "PYTHONPATH": "inherited-path", "PYTHONHOME": "inherited-home"}, clear=True):
