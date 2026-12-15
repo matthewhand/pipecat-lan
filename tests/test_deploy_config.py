@@ -1,5 +1,7 @@
 """Fixture-only checks for the single consolidated deploy configuration."""
 import ast
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.error import URLError
@@ -150,3 +152,12 @@ def test_first_run_example_matches_default_voice_route(monkeypatch):
         if key != "LITELLM_API_KEY":
             monkeypatch.setenv(key, value)
     assert Settings.from_env() == defaults
+
+
+def test_doctor_help_exits_without_probing():
+    result = subprocess.run(
+        [sys.executable, "tools/doctor.py", "--help"],
+        cwd=ROOT, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0
+    assert "Usage: python tools/doctor.py" in result.stdout

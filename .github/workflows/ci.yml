@@ -32,11 +32,11 @@ jobs:
       - name: Offline test suite (with coverage for critical modules)
         run: .venv/bin/python -m coverage run -m pytest -q tests
 
-      - name: Coverage floor for transport/auth/recording modules
-        run: >-
-          .venv/bin/coverage report
-          --include="recording_job.py,raw_ws_auth.py,client_admission.py,raw_pcm_serializer.py,lan_transport.py,raw_ws_control.py,config.py,healthcheck.py"
-          --fail-under=85
+      - name: Per-module coverage floor for transport/auth/recording modules
+        run: |
+          for f in recording_job.py raw_ws_auth.py client_admission.py raw_pcm_serializer.py lan_transport.py raw_ws_control.py config.py healthcheck.py; do
+            .venv/bin/coverage report --include="$f" --fail-under=85
+          done
 
       - name: Node browser-contract tests
         run: node --test tests/local_voice_client.cjs

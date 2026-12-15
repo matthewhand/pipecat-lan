@@ -6,6 +6,14 @@ tagged releases (see GitHub Releases).
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-12-15
+
+CI coverage floor is now enforced per module (85% each on
+transport/auth/recording/config/healthcheck modules, previously an
+aggregate), the WebRTC transport-selection branch is test-covered,
+and `tools/doctor.py --help` prints usage without probing.
+Verified offline and in CI: 679 tests passed.
+
 ## [0.1.2] — 2026-12-14
 
 Post-publication polish: live-doc and test URLs updated to the renamed
