@@ -12,7 +12,8 @@ from pathlib import Path
 import sys
 import urllib.request
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import yaml
 from dotenv import load_dotenv

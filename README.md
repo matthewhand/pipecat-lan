@@ -167,9 +167,8 @@ curl -fsS http://127.0.0.1:19890/health # Qwen worker
 ```
 
 See the operator's local LiteLLM restore notes (kept outside this
-repository) for Qwen worker recovery and the separate ZONOS3 profile. To restore Pipecat's
-previous `tiny` settings, run
-`rollback/local-cutover-20261113/restore-tiny.sh` from the checkout root (operator-local tooling, not tracked).
+repository) for Qwen worker recovery, the separate ZONOS3 profile, and restoring a
+locally saved `tiny` profile.
 
 Before reverting any of it, use the [source-only Ubuntu-Max WebRTC rollback
 checklist](docs/UBUNTU-MAX-ROLLBACK.md): it separates Pipecat-owned image and

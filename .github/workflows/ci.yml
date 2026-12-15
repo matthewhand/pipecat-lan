@@ -35,7 +35,7 @@ jobs:
       - name: Per-module coverage floor for transport/auth/recording modules
         run: |
           for f in recording_job.py raw_ws_auth.py client_admission.py raw_pcm_serializer.py lan_transport.py raw_ws_control.py config.py healthcheck.py; do
-            .venv/bin/coverage report --include="$f" --fail-under=85
+            .venv/bin/coverage report --include="$PWD/$f" --fail-under=85
           done
 
       - name: Node browser-contract tests

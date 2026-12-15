@@ -4,13 +4,15 @@ After=network-online.target
 Wants=network-online.target
 
 # Template: replace /opt/pipecat-lan with your checkout path (and .env
-# location) before installing this unit on a host.
+# location) before installing this unit on a host. The stock bind is
+# loopback-only. Configure an explicit private interface if an authorized
+# WebRTC client needs access from another machine.
 [Service]
 Type=simple
 WorkingDirectory=/opt/pipecat-lan
 EnvironmentFile=/opt/pipecat-lan/.env
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/pipecat-lan/.venv/bin/python /opt/pipecat-lan/bot.py -t webrtc --host 10.0.0.30 --port 8186
+ExecStart=/opt/pipecat-lan/.venv/bin/python /opt/pipecat-lan/bot.py -t webrtc --host 127.0.0.1 --port 8186
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGINT

@@ -105,11 +105,11 @@ def _direct_model(urls: list[str] | None) -> str | None:
     pin = os.environ.get("PIPECAT_READINESS_DIRECT_MODEL")
     if not pin or not urls or len(urls) != 1:
         return None
-    from config import Settings
-
     try:
+        from config import Settings
+
         cfg = Settings.from_env()
-    except ValueError:
+    except (ImportError, ValueError):
         return None
     if (cfg.llm_direct_local and not cfg.litellm_fail_fast
             and cfg.llm_url == urls[0] and cfg.llm_model == pin):
