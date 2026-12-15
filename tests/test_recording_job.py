@@ -258,3 +258,37 @@ def test_non_mono_audio_warns_once_and_captures_nothing(monkeypatch):
         recording_job.logger.remove(sink_id)
     warnings = [m for m in messages if "non-mono" in m]
     assert len(warnings) == 1
+
+
+
+def test_drain_reports_resistant_task_without_releasing_its_queue_slot(monkeypatch):
+    messages = []
+    monkeypatch.setattr(recording_job.logger, "warning", messages.append)
+
+    async def scenario():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def submit(_origin, _pcm):
+            started.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await release.wait()
+
+        monkeypatch.setattr(recording_job, "submit_recording", submit)
+        proc = SessionRecording(ORIGIN)
+        proc.pcm.extend(_pcm())
+        proc.finish()
+        task = proc._submit_task
+        await started.wait()
+        try:
+            await proc.drain(timeout=0)
+            assert task in recording_job.PENDING
+            assert any("still pending after cancellation" in message for message in messages)
+        finally:
+            release.set()
+            await task
+        assert task not in recording_job.PENDING
+
+    asyncio.run(scenario())

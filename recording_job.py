@@ -146,4 +146,8 @@ class SessionRecording(FrameProcessor):
         if pending:
             logger.warning("recording handoff drain timed out; cancelling this session's submission")
             task.cancel()
-            await asyncio.wait({task}, timeout=1.0)
+            _done, pending = await asyncio.wait({task}, timeout=1.0)
+            if pending:
+                # Keep the live task in PENDING until its callback can release it.
+                # Releasing the slot here would bypass the global queue bound.
+                logger.warning("recording handoff is still pending after cancellation")

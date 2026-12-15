@@ -190,8 +190,10 @@ def test_downstream_alias_loop_and_oversize_graph_are_rejected():
 
 @pytest.fixture
 def run_cli(tmp_path, monkeypatch):
-    # Execute the real entry point with a sibling .env and an in-memory HTTP opener.
-    script = tmp_path / "p0_preflight.py"
+    # Mirror the checkout layout and use a fixture .env and HTTP opener.
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir()
+    script = tools_dir / "p0_preflight.py"
     shutil.copyfile(Path(__file__).resolve().parents[1] / "tools" / script.name, script)
     monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path), "LITELLM_MODEL": "fixture-route"})
     gateway_config = tmp_path / "open-litellm-private" / "litellm-config.local.yaml"
@@ -321,3 +323,16 @@ def test_cli_lists_known_fallback_when_primary_is_dynamic(run_cli, tmp_path, cap
     output = capsys.readouterr().out
     assert "fixture-route:0,backup:1" in output
     assert "ROUTE_INCOMPLETE" in output and "BILLING_HOLD" in output
+
+
+
+def test_operator_modules_do_not_change_import_priority():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; before = sys.path.copy(); "
+        "import tools.doctor; import tools.p0_preflight; "
+        "assert sys.path == before"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

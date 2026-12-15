@@ -585,3 +585,14 @@ def test_explicit_direct_model_metadata(monkeypatch, mode, code, reason):
         monkeypatch.setenv("LITELLM_MODEL", "different")
         assert req(app).status_code == 503
         assert len(calls) == 1
+
+
+
+def test_missing_runtime_settings_disables_direct_model_check(monkeypatch):
+    import sys
+
+    monkeypatch.setenv("PIPECAT_READINESS_DIRECT_MODEL", "local-fixture")
+    monkeypatch.setitem(sys.modules, "config", None)
+    from readiness import _direct_model
+
+    assert _direct_model(["http://127.0.0.1:7171/v1"]) is None
