@@ -241,6 +241,75 @@ def test_real_timing_producer_survives_live_privacy_filter(monkeypatch):
                         f"metric={type(item).__name__} seconds=0.125" for item in items]
 
 
+def _capture_voice_metrics(monkeypatch, items):
+    """Run synthetic metrics through VoiceTimingLogger; return raw log lines."""
+    import re
+
+    from loguru import logger
+    from pipecat.frames.frames import MetricsFrame
+    from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+    from voice_telemetry import VoiceTimingLogger
+
+    async def no_lifecycle(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(FrameProcessor, "process_frame", no_lifecycle)
+    timing = VoiceTimingLogger()
+    timing.push_frame = no_lifecycle
+    captured = []
+    sink = logger.add(lambda message: captured.append(message.record["message"]),
+                      format="{message}")
+    try:
+        asyncio.run(timing.process_frame(MetricsFrame(data=items), FrameDirection.DOWNSTREAM))
+    finally:
+        logger.remove(sink)
+    # Every emitted line is exactly the bounded voice_metric shape: fixed
+    # processor/model identifiers, metric class name, seconds. No free-text
+    # slot exists for transcript content to leak into.
+    pattern = re.compile(r"^voice_metric processor=\S+ model=\S+ "
+                         r"metric=(TTFB|TTFA|TTFAT|Processing)MetricsData seconds=\d+\.\d{3}$")
+    assert all(pattern.match(line) for line in captured)
+    assert "fictional-private-transcript" not in "\n".join(captured)
+    return captured
+
+
+def test_hub_tts_playback_metrics_produce_no_voice_metric_line(monkeypatch):
+    # Buffered hub TTS: TTFB/TTFA measure queued playback, not turn latency,
+    # so VoiceTimingLogger must stay silent for both (#123).
+    from pipecat.metrics.metrics import TTFAMetricsData, TTFBMetricsData
+
+    labels = {"processor": "HubWavTTSService#0", "model": "qwen3-vd"}
+    items = [TTFBMetricsData(**labels, value=0.358),
+             TTFAMetricsData(**labels, ttfa=0.900, ttfb=0.358, leading_silence=0.500)]
+    assert _capture_voice_metrics(monkeypatch, items) == []
+
+
+def test_hub_tts_processing_metric_still_logs_seconds_only(monkeypatch):
+    # The synthesis/processing elapsed time is a real duration and must log,
+    # even though the same processor's playback metrics above are excluded.
+    from pipecat.metrics.metrics import ProcessingMetricsData
+
+    items = [ProcessingMetricsData(processor="HubWavTTSService#0",
+                                   model="qwen3-vd", value=0.358)]
+    assert _capture_voice_metrics(monkeypatch, items) == [
+        "voice_metric processor=HubWavTTSService#0 model=qwen3-vd "
+        "metric=ProcessingMetricsData seconds=0.358"]
+
+
+def test_stt_and_llm_ttfb_still_log_seconds_only(monkeypatch):
+    from pipecat.metrics.metrics import TTFBMetricsData
+
+    items = [TTFBMetricsData(processor="OpenAISTTService#0",
+                             model="nemotron-asr", value=0.049),
+             TTFBMetricsData(processor="LocalLLM#0",
+                             model="fixture-local", value=0.608)]
+    assert _capture_voice_metrics(monkeypatch, items) == [
+        "voice_metric processor=OpenAISTTService#0 model=nemotron-asr "
+        "metric=TTFBMetricsData seconds=0.049",
+        "voice_metric processor=LocalLLM#0 model=fixture-local "
+        "metric=TTFBMetricsData seconds=0.608"]
+
+
 def test_missing_gate_fails_before_runner_setup(monkeypatch):
     monkeypatch.setenv("PIPECAT_MING_LIVE", "1")
     monkeypatch.delenv("PIPECAT_OWNER_GATE_FILE", raising=False)
