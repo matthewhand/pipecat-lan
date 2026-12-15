@@ -319,3 +319,20 @@ def test_unsupported_runner_args_fail_closed():
 
     with pytest.raises(ValueError):
         create_transport(RunnerArguments())
+
+
+def test_webrtc_runner_args_select_smallwebrtc_transport_without_control():
+    from unittest.mock import Mock
+
+    from pipecat.runner.types import SmallWebRTCRunnerArguments
+    from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+    from lan_transport import create_transport
+
+    transport, control, enable_rtvi = create_transport(
+        SmallWebRTCRunnerArguments(webrtc_connection=Mock()))
+    assert isinstance(transport, SmallWebRTCTransport)
+    # Browser/WebRTC path keeps Pipecat's default RTVI and needs no raw-WS
+    # control processor or admission lease.
+    assert control is None
+    assert enable_rtvi is None

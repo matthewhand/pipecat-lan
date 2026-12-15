@@ -37,6 +37,16 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        print(__doc__.strip())
+        print(
+            "\nUsage: python tools/doctor.py [--help]\n\n"
+            "Probes LiteLLM, STT, auxiliary ASR, and TTS metadata endpoints with\n"
+            "credential-free GETs (see SERVICES; endpoints come from LITELLM_BASE_URL,\n"
+            "STT_BASE_URL/STT_MODEL, ASR_HUB_BASE_URL, TTS_HUB_BASE_URL in .env).\n"
+            "Exits nonzero if any probe is unavailable or non-200."
+        )
+        raise SystemExit(0)
     # Checkout-root .env explicitly (tools/ has none): deterministic under
     # coverage and foreign cwds, unlike stack-walking dotenv discovery.
     _here = Path(__file__).resolve().parent
