@@ -6,6 +6,13 @@ tagged releases (see GitHub Releases).
 
 ## [Unreleased]
 
+## [0.1.4] — 2026-12-15
+
+Dependency lock refresh: transitive dependencies updated within the
+pinned direct requirements (pipecat-ai remains 1.14.0); pip-audit
+clean (0 vulnerabilities) before and after. Verified offline and
+in CI: 729 tests passed.
+
 - Offline fast STT/TTS benchmark harness replays checked-in timings for
   `nemotron-asr` and `qwen3-vd` without calling services (#125).
 

@@ -95,9 +95,9 @@ def test_lock_markers_select_active_pins():
     windows = canary.active_pins(LOCK, windows=True)
     assert linux["pipecat-ai"] == "1.14.0"
     assert linux["pipecat-ai-small-webrtc-prebuilt"] == "2.5.0"
-    assert linux["uvloop"] == "0.23.0" and "colorama" not in linux and "win32-setctime" not in linux
+    assert linux["uvloop"] == "0.24.0" and "colorama" not in linux and "win32-setctime" not in linux
     assert "uvloop" not in windows
-    assert windows["colorama"] == "0.4.6" and windows["win32-setctime"] == "1.2.0"
+    assert windows["colorama"] == "0.4.6" and windows["win32-setctime"] == "1.2.1"
     assert len(windows) == len(linux) - 1 + 2
 
 
