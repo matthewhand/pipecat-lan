@@ -1,0 +1,33 @@
+{
+  "source": "docs/LOCAL-MODEL-PROFILE.md",
+  "measured": "2026-11-28",
+  "historical": true,
+  "notes": "Published stage triples from the 2026-11-28 ubuntu-max run (synthetic fixture speech, loopback only). Historical timings frozen as regression fixtures; not a new measurement and not evidence about current services.",
+  "target_seconds": 1.0,
+  "turns": [
+    {
+      "label": "flash-lite turn 1",
+      "llm": "flash-lite",
+      "stt_seconds": 0.049,
+      "llm_first_token_seconds": 0.608,
+      "tts_first_audio_seconds": 0.358,
+      "published_total_seconds": 1.015
+    },
+    {
+      "label": "flash-lite turn 2",
+      "llm": "flash-lite",
+      "stt_seconds": 0.049,
+      "llm_first_token_seconds": 0.719,
+      "tts_first_audio_seconds": 0.299,
+      "published_total_seconds": 1.067
+    },
+    {
+      "label": "bonsai turn 1",
+      "llm": "bonsai",
+      "stt_seconds": 0.048,
+      "llm_first_token_seconds": 3.408,
+      "tts_first_audio_seconds": 0.278,
+      "published_total_seconds": 3.734
+    }
+  ]
+}
