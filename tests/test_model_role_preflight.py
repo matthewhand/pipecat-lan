@@ -335,4 +335,4 @@ def test_operator_modules_do_not_change_import_priority():
         "import tools.doctor; import tools.p0_preflight; "
         "assert sys.path == before"
     )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
