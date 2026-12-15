@@ -2,7 +2,7 @@
 
 Measured 2026-11-28 with `tools/local_latency_benchmark.py` using loopback services and
 synthetic fixture speech only. No user audio, microphone, credentials or LAN
-binding was used; LLM calls targeted LiteLLM on loopback, which does not rule out remote routing. These are historical timings. The current benchmark validates full WAV audio and reports estimated pipeline latency; it does not measure playback or directly reproduce the prior TTS timing. To see the required synthetic WAV input without making model calls, run `python tools/local_latency_benchmark.py --help`.
+binding was used; LLM calls targeted LiteLLM on loopback, which does not rule out remote routing. These are historical timings. The current benchmark validates full WAV audio and reports estimated pipeline latency; it does not measure playback or directly reproduce the prior TTS timing. To see the required synthetic WAV input without making model calls, run `python tools/local_latency_benchmark.py --help`. `tools/fast_stt_tts_benchmark.py` replays the published STT and TTS medians from `tests/fixtures/fast_stt_tts_budget.json` and does not call those services, measure playback, or include the LLM stage.
 
 ## Choice
 
