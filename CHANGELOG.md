@@ -6,6 +6,9 @@ tagged releases (see GitHub Releases).
 
 ## [Unreleased]
 
+- Offline fast STT/TTS benchmark harness replays checked-in timings for
+  `nemotron-asr` and `qwen3-vd` without calling services (#125).
+
 ## [0.1.3] — 2026-12-15
 
 CI coverage floor is now enforced per module (85% each on

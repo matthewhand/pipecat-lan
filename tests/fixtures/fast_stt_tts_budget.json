@@ -1,0 +1,12 @@
+{
+  "source": "LOCAL-MODEL-PROFILE 2026-11-28",
+  "budgets": {"stt": 0.1, "tts": 0.4},
+  "samples": [
+    {"role": "stt", "name": "nemotron-asr", "seconds": [0.046, 0.046, 0.046, 0.046], "accurate": 4, "repeats": 4},
+    {"role": "stt", "name": "small", "seconds": [1.217, 1.217, 1.217, 1.217], "accurate": 4, "repeats": 4},
+    {"role": "tts", "name": "qwen3-vd", "seconds": [0.262, 0.262, 0.262, 0.262], "accurate": 4, "repeats": 4},
+    {"role": "tts", "name": "zonos3_mini", "seconds": [0.32, 0.32, 0.32, 0.32], "accurate": 4, "repeats": 4},
+    {"role": "tts", "name": "breeze", "seconds": [0.8, 0.8, 0.8, 0.8], "accurate": 4, "repeats": 4},
+    {"role": "tts", "name": "moss-ttsd", "seconds": [3.22, 3.22, 3.22, 3.22], "accurate": 4, "repeats": 4}
+  ]
+}

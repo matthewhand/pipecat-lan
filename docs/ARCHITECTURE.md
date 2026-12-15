@@ -54,6 +54,9 @@ Run from a checkout with the locked venv; none of these run in production:
 - `tools/p0_preflight.py` — model-role and gateway-configuration inspection report.
 - `tools/local_latency_benchmark.py` — loopback latency measurement (historical
   timings in [LOCAL-MODEL-PROFILE.md](LOCAL-MODEL-PROFILE.md)).
+- `tools/fast_stt_tts_benchmark.py` — offline replay of checked-in STT/TTS
+  timings ([#125](https://github.com/matthewhand/pipecat-lan/issues/125)).
+  It does not call services or measure the LLM stage.
 - `tools/deployment_receipt.py` — deployment-receipt generation helpers
   (see [DEPLOYMENT-RECEIPT.md](DEPLOYMENT-RECEIPT.md)).
 - `scripts/` — `local_voice_receipt.cjs` (byte-identical synthetic receipt
