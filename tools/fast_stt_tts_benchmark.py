@@ -47,7 +47,7 @@ def _reject_keys(value):
     elif isinstance(value, str):
         if len(value) > 80 or "://" in value or value.startswith("/"):
             raise FixtureError("unexpected url or path")
-    elif value is not None and not isinstance(value, (int, float)):
+    elif value is not None and not isinstance(value, bool) and not isinstance(value, (int, float)):
         raise FixtureError("unexpected value")
 
 

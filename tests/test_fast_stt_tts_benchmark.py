@@ -123,6 +123,16 @@ def test_fixture_guards(mutate, message, capsys, tmp_path):
         return
     with pytest.raises(FixtureError, match=message):
         load_fixture(document)
+    # The CLI must surface the same guard-specific rejection for the
+    # mutated document (not a generic downstream error).
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert main([str(path)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("fixture rejected: ") and message in err
+
+
+def test_cli_rejects_invalid_json(capsys, tmp_path):
     path = tmp_path / "bad.json"
     path.write_text("{", encoding="utf-8")
     assert main([str(path)]) == 1

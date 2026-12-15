@@ -257,7 +257,10 @@ def _capture_voice_metrics(monkeypatch, items):
     timing = VoiceTimingLogger()
     timing.push_frame = no_lifecycle
     captured = []
+    # Restrict to voice_telemetry emissions so unrelated loguru noise during
+    # process_frame cannot pollute (or spuriously fail) the shape assertions.
     sink = logger.add(lambda message: captured.append(message.record["message"]),
+                      filter=lambda record: record["name"] == "voice_telemetry",
                       format="{message}")
     try:
         asyncio.run(timing.process_frame(MetricsFrame(data=items), FrameDirection.DOWNSTREAM))

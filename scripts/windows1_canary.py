@@ -16,7 +16,6 @@ import platform
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -163,8 +162,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = parse_config(args.config.read_text(encoding="utf-8"))
         env = activation_env(config)
-        with patch.dict(os.environ, env, clear=True):
+        # Validate Settings against exactly the activation env without
+        # unittest.mock: save/clear/update, always restore in finally.
+        saved_environ = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
             Settings.from_env()
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_environ)
         if not (args.check_runtime or args.run_foreground):
             json.dump(build_plan(), sys.stdout, indent=2, sort_keys=True)
             sys.stdout.write("\n")
@@ -207,8 +214,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except (CanaryError, ValueError) as exc:
-        print(f"WINDOWS1_CANARY REFUSED: {exc}", file=sys.stderr)
-        raise SystemExit(2) from None
+    # main() already converts CanaryError/ValueError/OSError to exit 2.
+    raise SystemExit(main())

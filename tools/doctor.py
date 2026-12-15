@@ -5,6 +5,8 @@ from pathlib import Path
 import urllib.request
 
 if __name__ == "__main__" and not __package__:
+    # Script mode only: importers (tests) must not get the checkout root
+    # prepended to sys.path (Amazon Q review on #118, applied in #128).
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from dotenv import load_dotenv

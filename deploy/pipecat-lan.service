@@ -4,9 +4,10 @@ After=network-online.target
 Wants=network-online.target
 
 # Template: replace /opt/pipecat-lan with your checkout path (and .env
-# location) before installing this unit on a host. The stock bind is
-# loopback-only. Configure an explicit private interface if an authorized
-# WebRTC client needs access from another machine.
+# location) and 127.0.0.1 with your target bind address before installing
+# this unit on a host. The stock bind is loopback-only. Configure an
+# explicit private interface if an authorized WebRTC client needs access
+# from another machine.
 [Service]
 Type=simple
 WorkingDirectory=/opt/pipecat-lan
